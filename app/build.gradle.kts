@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.chaquo.python")
 }
 
 android {
@@ -24,8 +25,8 @@ android {
         applicationId = "com.astrlocal.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.9.0"
+        versionCode = 20
+        versionName = "1.9.5"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -90,6 +91,18 @@ android {
     }
 }
 
+chaquopy {
+    defaultConfig {
+        version = "3.12"
+        buildPython = listOf("C:/Users/Lenovo/AppData/Local/Programs/Python/Python312/python.exe")
+        pip {
+            // 纯 Python 包，构建期装进 APK；带 C 扩展的包装不上（没有交叉编译工具链）
+            install("requests")
+            install("beautifulsoup4")
+        }
+    }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.3")
@@ -117,4 +130,6 @@ dependencies {
     implementation("com.google.mlkit:image-labeling:17.0.9")
     // 文件读写：用户自选文件夹（SAF）
     implementation("androidx.documentfile:documentfile:1.0.1")
+    // 内置打包：解 Termux 的 .deb（data.tar.xz）用
+    implementation("org.tukaani:xz:1.9")
 }

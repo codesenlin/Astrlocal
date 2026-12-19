@@ -56,9 +56,20 @@ data class Settings(
     // 思考模式（关掉时给支持 /no_think 的模型加指令）
     val thinkingEnabled: Boolean = true,
 
+    // AI 操控模式（记住开关；开启不再强制要求无障碍——沙箱/文件/打包用不到它）
+    val agentMode: Boolean = false,
+
+    // AI 打包（Gradle 工具链，沿用 AppPackager 的默认地址）
+    val packGradleUrl: String = "https://mirrors.aliyun.com/gradle/distributions/v8.5.0/gradle-8.5-bin.zip",
+    val packJdkUrl: String = "",
+    val packSdkDir: String = "",
+
     // 联网搜索
     val webSearchEnabled: Boolean = false,
     val botVisionEnabled: Boolean = true,
+    // 表情包（机器人）
+    val stickerEnabled: Boolean = true,
+    val stickerAutoCollect: Boolean = true,
     val searchProvider: String = "duckduckgo",
     val searchKey: String = "",
     val searchInstance: String = "",
@@ -141,8 +152,18 @@ class SettingsStore(context: Context) {
             contextPackEnabled = sp.getBoolean("contextPackEnabled", d.contextPackEnabled),
             blenderEnabled = sp.getBoolean("blenderEnabled", d.blenderEnabled),
             thinkingEnabled = sp.getBoolean("thinkingEnabled", d.thinkingEnabled),
+            agentMode = sp.getBoolean("agentMode", d.agentMode),
+            packGradleUrl = sp.getString("packGradleUrl", d.packGradleUrl)
+                ?.takeUnless { it.startsWith("https://mirrors.cloud.tencent.com/gradle/gradle-8.7") }
+                ?: d.packGradleUrl,
+            packJdkUrl = sp.getString("packJdkUrl", d.packJdkUrl)
+                ?.takeUnless { it.startsWith("https://github.com/adoptium/temurin17-binaries") }
+                ?: d.packJdkUrl,
+            packSdkDir = sp.getString("packSdkDir", d.packSdkDir) ?: d.packSdkDir,
             webSearchEnabled = sp.getBoolean("webSearchEnabled", d.webSearchEnabled),
             botVisionEnabled = sp.getBoolean("botVisionEnabled", d.botVisionEnabled),
+            stickerEnabled = sp.getBoolean("stickerEnabled", d.stickerEnabled),
+            stickerAutoCollect = sp.getBoolean("stickerAutoCollect", d.stickerAutoCollect),
             searchProvider = sp.getString("searchProvider", d.searchProvider) ?: d.searchProvider,
             searchKey = sp.getString("searchKey", d.searchKey) ?: d.searchKey,
             searchInstance = sp.getString("searchInstance", d.searchInstance) ?: d.searchInstance,
@@ -187,8 +208,14 @@ class SettingsStore(context: Context) {
             .putBoolean("contextPackEnabled", s.contextPackEnabled)
             .putBoolean("blenderEnabled", s.blenderEnabled)
             .putBoolean("thinkingEnabled", s.thinkingEnabled)
+            .putBoolean("agentMode", s.agentMode)
+            .putString("packGradleUrl", s.packGradleUrl)
+            .putString("packJdkUrl", s.packJdkUrl)
+            .putString("packSdkDir", s.packSdkDir)
             .putBoolean("webSearchEnabled", s.webSearchEnabled)
             .putBoolean("botVisionEnabled", s.botVisionEnabled)
+            .putBoolean("stickerEnabled", s.stickerEnabled)
+            .putBoolean("stickerAutoCollect", s.stickerAutoCollect)
             .putString("searchProvider", s.searchProvider)
             .putString("searchKey", s.searchKey)
             .putString("searchInstance", s.searchInstance)

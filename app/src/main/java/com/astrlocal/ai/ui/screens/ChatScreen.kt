@@ -157,7 +157,8 @@ fun ChatScreen(
     var attachment by remember { mutableStateOf<Attachment?>(null) }
     // 图片的 base64 data URL：只有当前模型自己看得懂图时才用它（否则走端侧识别）
     var attachmentImage by remember { mutableStateOf<String?>(null) }
-    var agentMode by rememberSaveable { mutableStateOf(false) }
+    // 记住上次的开关：不用每次重开。无障碍只是屏幕操作的前提，沙箱/文件/打包用不到它
+    var agentMode by rememberSaveable { mutableStateOf(settings.agentMode) }
     var needAccess by remember { mutableStateOf(false) }
     var pendingAsk by remember { mutableStateOf<PendingAsk?>(null) }
     var confirmAgent by remember { mutableStateOf(false) }
@@ -354,7 +355,7 @@ fun ChatScreen(
             Spacer(Modifier.width(8.dp))
             Text(
                 when {
-                    remote != null -> remote.display
+                    remote != null -> remote.label
                     engine.loaded -> "${engine.modelTitle} · ctx ${engine.nCtx}"
                     else -> "未载入模型 · 点这里选择"
                 },
@@ -417,13 +418,12 @@ fun ChatScreen(
                 on = agentMode,
                 accent = Palette.Amber
             ) {
-                if (!agentMode && !Automation.ready) {
-                    needAccess = true
-                } else if (!agentMode) {
-                    // 首次开启先讲清楚它会做什么，再放行
+                if (!agentMode) {
+                    // 首次开启先讲清楚它会做什么，再放行；无障碍不再是门槛
                     confirmAgent = true
                 } else {
                     agentMode = false
+                    container.settings.update { it.copy(agentMode = false) }
                 }
             }
             ToggleChip(
@@ -487,7 +487,7 @@ fun ChatScreen(
 
         Box(Modifier.weight(1f)) {
             if (messages.isEmpty() && !sending) {
-                EmptyChat(engineLoaded = ready, modelTitle = if (remote != null) remote.display else engine.modelTitle) { input = it }
+                EmptyChat(engineLoaded = ready, modelTitle = if (remote != null) remote.label else engine.modelTitle) { input = it }
             } else {
                 LazyColumn(
                     state = listState,
@@ -573,7 +573,7 @@ fun ChatScreen(
             enabled = ready || agentMode,
             sending = sending || agentRunning,
             footnote = when {
-                agentMode -> "手机操控 · 会说会点，写文件前会先问你"
+                agentMode -> "AI 工具 · 沙箱 / 文件 / 打包，每步先问你（屏幕操作需无障碍）"
                 remote != null -> "云端模型 · 请求发往 ${remote.hostLabel}"
                 engine.loaded -> "本地推理 · 内容仅保存在本机"
                 else -> "未载入模型"
@@ -676,20 +676,20 @@ fun ChatScreen(
     if (confirmAgent) {
         AlertDialog(
             onDismissRequest = { confirmAgent = false },
-            title = { Text("开启手机操控？") },
+            title = { Text("开启 AI 工具模式？") },
             text = {
                 Column {
                     Text(
-                        "开启后，这一条消息不是「聊天」，而是交给 AI 当任务去执行：它会读取当前屏幕上的文字和控件、" +
-                            "点按、滑动、输入文字，必要时读写你指定的文件夹。",
+                        "开启后，这一条消息不是「聊天」，而是交给 AI 当任务去执行：它能在内置 Linux 沙箱里跑命令、" +
+                            "打包 Gradle 工程、读写工作区文件；开了无障碍它还能点按屏幕。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Palette.TextDim
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "· 每写一个文件都会先问你，选「否」会另存成新文件，不会覆盖原文件\n" +
+                        "· 每写一个文件、每跑一条沙箱命令、每次打包都会先问你\n" +
                             "· 最多 12 步，随时可以点「停止」\n" +
-                            "· 屏幕内容只在本机处理，不上传",
+                            "· 无障碍不是必须的：没开时只有屏幕操作会失败，沙箱/文件/打包照常可用",
                         style = MaterialTheme.typography.labelMedium,
                         color = Palette.TextFaint
                     )
@@ -699,26 +699,49 @@ fun ChatScreen(
                 TextButton(onClick = {
                     confirmAgent = false
                     agentMode = true
+                    container.settings.update { it.copy(agentMode = true) }
                 }) { Text("我知道，开启") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmAgent = false }) { Text("取消") }
+                Row {
+                    if (!Automation.ready) {
+                        TextButton(onClick = {
+                            confirmAgent = false
+                            needAccess = true
+                        }) { Text("开无障碍") }
+                    }
+                    TextButton(onClick = { confirmAgent = false }) { Text("取消") }
+                }
             },
             containerColor = Palette.SurfaceHigh
         )
     }
 
     pendingAsk?.let { ask ->
+        val isShell = ask.req.tool == "shell"
+        val isPack = ask.req.tool == "pack"
         AlertDialog(
             onDismissRequest = {
                 pendingAsk = null
                 ask.answer.complete(false)
             },
-            title = { Text("可以改这个文件吗？") },
+            title = {
+                Text(
+                    when {
+                        isShell -> "可以在沙箱里执行这条命令吗？"
+                        isPack -> "可以开始打包吗？"
+                        else -> "可以改这个文件吗？"
+                    }
+                )
+            },
             text = {
                 Column {
                     Text(
-                        "AI 想写：${ask.req.path}",
+                        when {
+                            isShell -> "AI 想执行：${ask.req.path}"
+                            isPack -> "AI 想打包：${ask.req.path}"
+                            else -> "AI 想写：${ask.req.path}"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Palette.Text
                     )
@@ -735,7 +758,11 @@ fun ChatScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "选「改原文件」会直接覆盖；选「另存新文件」会存成 名字 (1).扩展名，原文件不动。",
+                        when {
+                            isShell -> "命令在内置 Alpine 沙箱里运行（/host 是你的工作区），无 root；拒绝后 AI 会换别的办法。"
+                            isPack -> "会用内置的 Gradle / JDK 工具链跑 assembleDebug / assembleRelease；没装工具链会先去「开发 → AI 打包」里装。"
+                            else -> "选「改原文件」会直接覆盖；选「另存新文件」会存成 名字 (1).扩展名，原文件不动。"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = Palette.TextFaint
                     )
@@ -745,13 +772,13 @@ fun ChatScreen(
                 TextButton(onClick = {
                     pendingAsk = null
                     ask.answer.complete(true)
-                }) { Text("改原文件") }
+                }) { Text(if (isShell) "执行" else if (isPack) "开始打包" else "改原文件") }
             },
             dismissButton = {
                 TextButton(onClick = {
                     pendingAsk = null
                     ask.answer.complete(false)
-                }) { Text("另存新文件") }
+                }) { Text(if (isShell) "不执行" else if (isPack) "不打包" else "另存新文件") }
             },
             containerColor = Palette.SurfaceHigh
         )
@@ -836,16 +863,45 @@ private fun ModelPickerDialog(
                 if (remotes.isEmpty()) {
                     item { Hint("在「模型」页添加云端模型，或用配对码把局域网里另一台手机的模型加进来。") }
                 }
-                items(remotes, key = { "r_${it.id}" }) { ep ->
-                    PickerRow(
-                        title = ep.display,
-                        subtitle = ep.baseUrl,
-                        badge = if (ep.isLan) "局域网" else "云端",
-                        badgeColor = if (ep.isLan) Palette.VioletSoft else Palette.Teal,
-                        selected = activeRemoteId == ep.id,
-                        online = onlineOf(ep.id),
-                        onDelete = { onForget(ep.id) }
-                    ) { onPickRemote(ep) }
+                // 同一个地址是一个提供商，下面挂它的多个模型
+                remotes.groupBy { "${it.source}|${it.baseUrl}" }.forEach { (_, eps) ->
+                    val first = eps.first()
+                    item(key = "g_${first.source}_${first.baseUrl}") {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, top = 10.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Dot(if (onlineOf(first.id) == true) Palette.Green else Palette.TextFaint)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                first.name.ifBlank { RemoteEndpoint.hostOf(first.baseUrl) },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Palette.TextDim,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                (if (first.isLan) "局域网" else "云端") + " · ${eps.size} 个模型",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Palette.TextFaint
+                            )
+                        }
+                    }
+                    items(eps, key = { "r_${it.id}" }) { ep ->
+                        val modelName = if (ep.model.isBlank() || ep.model == "local") "自动（服务端决定）" else ep.model
+                        PickerRow(
+                            title = modelName,
+                            subtitle = ep.baseUrl,
+                            badge = if (ep.isLan) "局域网" else "云端",
+                            badgeColor = if (ep.isLan) Palette.VioletSoft else Palette.Teal,
+                            selected = activeRemoteId == ep.id,
+                            online = onlineOf(ep.id),
+                            onDelete = { onForget(ep.id) }
+                        ) { onPickRemote(ep) }
+                    }
                 }
             }
 
@@ -1045,6 +1101,24 @@ private fun EmptyChat(engineLoaded: Boolean, modelTitle: String, onPick: (String
 
 /* ------------------------------------------------------------------ 气泡 */
 
+/** 发送时塞进正文的附件块（【附件：名字】+ 代码围栏，或操控任务的「参考内容（名字）」）。 */
+private val ATTACH_BLOCK = Regex(
+    "\\n*(?:【附件：([^\\n]+)】|参考内容（([^\\n]+)）：)\\n```\\n[\\s\\S]*?\\n```\\s*$"
+)
+
+/** 把附件全文从气泡里剥掉，只留文件名和用户真正打的字。 */
+private fun splitAttachments(content: String): Pair<String, List<String>> {
+    var body = content
+    val files = ArrayDeque<String>()
+    while (true) {
+        val match = ATTACH_BLOCK.find(body) ?: break
+        val name = match.groupValues[1].takeIf { it.isNotBlank() } ?: match.groupValues[2]
+        files.addFirst(name.trim())
+        body = body.substring(0, match.range.first)
+    }
+    return body.trimEnd() to files.toList()
+}
+
 @Composable
 private fun MessageBubble(
     m: ChatMessage,
@@ -1062,7 +1136,32 @@ private fun MessageBubble(
                     .background(Brush.linearGradient(listOf(Palette.Violet.copy(alpha = 0.9f), Color(0xFF5D4DE0))))
                     .padding(horizontal = 14.dp, vertical = 11.dp)
             ) {
-                Text(m.content, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+                val (body, files) = remember(m.content) { splitAttachments(m.content) }
+                files.forEachIndexed { index, name ->
+                    Row(
+                        Modifier.padding(bottom = if (index == files.lastIndex && body.isBlank()) 0.dp else 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.Description,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            name,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.95f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (body.isNotBlank()) {
+                    if (files.isNotEmpty()) Spacer(Modifier.height(4.dp))
+                    Text(body, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+                }
             }
         }
         return

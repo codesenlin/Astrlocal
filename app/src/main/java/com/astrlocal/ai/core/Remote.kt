@@ -16,6 +16,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** A model that lives on another machine: a cloud provider, or a phone/PC on the LAN. */
@@ -31,18 +32,32 @@ data class RemoteEndpoint(
     /** One list row title: name plus host; falls back to the host when the name is blank. */
     val display: String get() = if (name.isBlank()) hostLabel else "$name · $hostLabel"
 
+    /**
+     * 列表行的标题：有具体模型时是「名称 · 模型名」。一个服务商可以挂好几个模型，
+     * 只有把模型名摆在标题里，用户才能在下拉里分清是 gpt-4o 还是 gpt-4o-mini；
+     * model 为空或 "local"（= 让服务端决定）时退回名称/主机，和旧列表观感保持一致。
+     */
+    val label: String
+        get() = if (model.isBlank() || model == "local") {
+            name.ifBlank { hostLabel }
+        } else {
+            "${name.ifBlank { hostLabel }} · $model"
+        }
+
     val isLan: Boolean get() = source != "cloud"
 
     /** Host with port, no scheme and no path — "api.openai.com" or "192.168.1.5:8100". */
-    val hostLabel: String
-        get() {
-            val raw = baseUrl.trim()
+    val hostLabel: String get() = hostOf(baseUrl)
+
+    companion object {
+        /** 同上，但对一个还没成型的地址也能用（对话框里填到一半时算默认显示名）。 */
+        fun hostOf(url: String): String {
+            val raw = url.trim()
             val afterScheme = if (raw.contains("://")) raw.substringAfter("://") else raw
             val host = afterScheme.substringBefore('/').substringBefore('?')
             return host.ifBlank { raw }
         }
 
-    companion object {
         /**
          * 规整用户输入的地址：去空白、去结尾斜杠；只有"主机后面没有路径段"时才补 /v1，
          * 这样 "https://x/v1" 原样保留，"http://192.168.1.5:8100" 变成 ".../v1"。
@@ -62,6 +77,20 @@ data class RemoteEndpoint(
          */
         fun guessId(baseUrl: String): String =
             "remote-" + Integer.toHexString(sanitizeBase(baseUrl).hashCode()).take(8)
+
+        /**
+         * 同一 baseUrl + 模型名稳定得到同一个 id —— 一个服务商可以挂多个模型，各占一条记录，
+         * 聊天页因此能把它们当成不同的「模型」切换。
+         *
+         * model 为空或 "local"（语义是"让服务端决定"）时退回只按地址算的老规则，
+         * 所以升级前存的旧记录 id 不会变，也就不会在列表里重复出现。
+         */
+        fun guessId(baseUrl: String, model: String): String {
+            val m = model.trim()
+            if (m.isEmpty() || m == "local") return guessId(baseUrl)
+            val key = sanitizeBase(baseUrl) + "#" + m
+            return "remote-" + Integer.toHexString(key.hashCode()).take(8)
+        }
     }
 }
 
@@ -91,6 +120,21 @@ class RemoteStore(context: Context) {
         } else {
             cur + ep
         }
+        persist()
+    }
+
+    /**
+     * 批量写入：一次请求拉出 5 个模型就是 5 条记录，逐条 upsert 会把整个 json 重写 5 遍，
+     * 中间还会让 UI 闪 4 次中间态。这里合并完只写一次盘。
+     */
+    fun upsertMany(eps: List<RemoteEndpoint>) {
+        if (eps.isEmpty()) return
+        val merged = _endpoints.value.toMutableList()
+        eps.forEach { ep ->
+            val at = merged.indexOfFirst { it.id == ep.id }
+            if (at >= 0) merged[at] = ep else merged.add(ep)
+        }
+        _endpoints.value = merged
         persist()
     }
 
@@ -159,6 +203,141 @@ class RemoteStore(context: Context) {
 }
 
 /**
+ * 问一个 OpenAI 兼容服务「你有哪些模型」，给「拉取可用模型」用。
+ *
+ * 不走 RemoteClient：那一套的 models() 失败一律吞成空表（探测场景需要这样），
+ * 而这里必须把失败原因原样抛给用户 —— "401 密钥不对" 和 "404 路径不对" 是两种完全不同的
+ * 修法，UI 要能把它们分开显示。
+ *
+ * 各家 /models 的位置不统一（官方是 /v1/models，有的中转站直接 /models，少数回 /model），
+ * 所以按顺序试，谁先成功用谁。
+ */
+object RemoteDiscovery {
+
+    /** 一次最多收 500 个，够用且不会被某个巨长的列表把下拉框打爆。 */
+    private const val MAX_MODELS = 500
+
+    /** 错误体只留前 200 字：够认出 "invalid api key"，又不至于把整页 html 塞进对话框。 */
+    private const val SNIPPET = 200
+
+    /** 单次请求封顶 15 秒；三条候选串行，最坏也就 45 秒，对话框里有转圈提示。 */
+    private val http: OkHttpClient by lazy {
+        ModelScope.http.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+    }
+
+    /**
+     * 候选地址。base 已经 sanitize 过（只有主机时会补 /v1），所以这里要防 /v1/v1/models：
+     * base 以 /v1 结尾时第二条直接不存在。
+     */
+    fun candidateUrls(baseUrl: String): List<String> {
+        val base = RemoteEndpoint.sanitizeBase(baseUrl).trimEnd('/')
+        if (base.isEmpty()) return emptyList()
+        return if (base.endsWith("/v1", ignoreCase = true)) {
+            listOf("$base/models", "$base/model")
+        } else {
+            listOf("$base/models", "$base/v1/models", "$base/model")
+        }
+    }
+
+    /**
+     * 依次问三条地址，返回去重排序后的模型 id。
+     *
+     * 成功但列表为空（服务确实不说话）时返回空表，让 UI 建议手填；
+     * 三条全失败才抛 [IOException]，消息里带每次尝试的 HTTP 码与响应体片段。
+     */
+    suspend fun discoverModels(baseUrl: String, apiKey: String): List<String> =
+        withContext(Dispatchers.IO) {
+            val urls = candidateUrls(baseUrl)
+            if (urls.isEmpty()) throw IOException("接口地址为空")
+            val failures = mutableListOf<String>()
+            var anySuccess = false
+
+            for (url in urls) {
+                try {
+                    val ids = fetch(url, apiKey)
+                    anySuccess = true
+                    if (ids.isNotEmpty()) return@withContext ids
+                } catch (c: CancellationException) {
+                    throw c                       // 用户关掉对话框就立刻停，不要等超时
+                } catch (t: Throwable) {
+                    failures += "$url → ${t.message ?: t.javaClass.simpleName}"
+                }
+            }
+
+            if (anySuccess) return@withContext emptyList()
+            throw IOException("列模型失败：\n" + failures.joinToString("\n"))
+        }
+
+    /** 单次请求：2xx 解析，其余抛带码和片段的 IOException。 */
+    private fun fetch(url: String, apiKey: String): List<String> {
+        val builder = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .get()
+        // key 为空就不带 Authorization：本地服务会把 "Bearer " 当成错误凭证
+        if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer ${apiKey.trim()}")
+
+        http.newCall(builder.build()).execute().use { resp ->
+            val body = runCatching { resp.body?.string() }.getOrNull().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IOException("HTTP ${resp.code} ${snippet(body)}".trim())
+            }
+            return parseModels(body)
+        }
+    }
+
+    /**
+     * 三种常见形状都认：
+     *   {"data":[{"id":"gpt-4o"}]}   OpenAI 官方与绝大多数中转站
+     *   {"models":[{"name":"qwen"}]} 少数代理（ollama 的一些网关）
+     *   ["a","b"]                    最简的裸数组
+     * 去重后按字母序排，最多 [MAX_MODELS] 个。
+     */
+    fun parseModels(body: String): List<String> {
+        val text = body.trim().removePrefix("\uFEFF")
+        if (text.isEmpty()) return emptyList()
+        val ids = linkedSetOf<String>()
+
+        runCatching {
+            if (text.startsWith("[")) {
+                val arr = JSONArray(text)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i)
+                    val id = if (o != null) {
+                        o.optString("id").ifBlank { o.optString("name") }
+                    } else {
+                        arr.optString(i)
+                    }
+                    if (id.isNotBlank()) ids += id.trim()
+                }
+            } else {
+                val root = JSONObject(text)
+                val arr = root.optJSONArray("data")
+                    ?: root.optJSONArray("models")
+                    ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    // 不用 continue：这一层在 runCatching 的 inline lambda 里，break/continue 不可用
+                    val o = arr.optJSONObject(i)
+                    if (o != null) {
+                        val id = o.optString("id").ifBlank { o.optString("name") }
+                        if (id.isNotBlank()) ids += id.trim()
+                    }
+                }
+            }
+        }.getOrElse {
+            // 2xx 但回的是 html / 别的 json 形状：当作「没有模型」，不当作错误
+            return emptyList()
+        }
+
+        return ids.sortedBy { it.lowercase() }.take(MAX_MODELS)
+    }
+
+    /** 空白压成单空格再去头尾，避免多行 html 把对话框撑成十行。 */
+    private fun snippet(body: String): String =
+        body.replace(Regex("\\s+"), " ").trim().take(SNIPPET)
+}
+
+/**
  * OpenAI 兼容的远端调用。三条路径的失败姿势不同：probe 只回 true/false，
  * models 失败回空表，只有 chat 把错误抛出来交给 UI 显示。
  */
@@ -188,16 +367,8 @@ class RemoteClient(private val http: OkHttpClient = DEFAULT) {
         try {
             listHttp.newCall(get(ep, "/models")).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList<String>()
-                val body = resp.body?.string().orEmpty()
                 // 2xx 但没有 data 数组（有的服务回 html 或空对象）→ 当作没有模型，不报错
-                val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull()
-                    ?: return@use emptyList<String>()
-                buildList {
-                    for (i in 0 until data.length()) {
-                        val id = data.optJSONObject(i)?.optString("id").orEmpty()
-                        if (id.isNotBlank()) add(id)
-                    }
-                }
+                RemoteDiscovery.parseModels(resp.body?.string().orEmpty())
             }
         } catch (c: CancellationException) {
             throw c
@@ -216,7 +387,6 @@ class RemoteClient(private val http: OkHttpClient = DEFAULT) {
         imageDataUrl: String? = null            // 给了就按 OpenAI 的 image_url 多模态格式发
     ): String = withContext(Dispatchers.IO) {
         val payload = JSONObject()
-            .put("model", ep.model)
             .put(
                 "messages",
                 JSONArray().apply {
@@ -246,6 +416,9 @@ class RemoteClient(private val http: OkHttpClient = DEFAULT) {
             .put("temperature", temperature.toDouble())
             .put("max_tokens", maxTokens)
             .put("stream", true)
+
+        // "local" 是「让服务端决定」的占位符，不能当成模型名发出去（有些服务直接 400）
+        if (ep.model.isNotBlank() && ep.model != "local") payload.put("model", ep.model)
 
         http.newCall(post(ep, "/chat/completions", payload.toString())).execute().use { resp ->
             if (!resp.isSuccessful) {

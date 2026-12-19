@@ -56,6 +56,7 @@ class BotCore(
     private val remotes: RemoteStore? = null,
     private val remote: RemoteClient? = null,
     private val web: WebSearch? = null,
+    val stickers: StickerStore,
     private val searchConfig: () -> SearchConfig = { SearchConfig() }
 ) {
 
@@ -235,6 +236,24 @@ class BotCore(
         ) + _traffic.value).take(80)
         log("info", "收到 ${msg.platformName} 消息 ${msg.conversationName}")
 
+        // 群里别人发的表情包：后台下载 + 识图取名后收藏，不耽误这条消息的回复
+        if (msg.isGroup && settings.value.stickerAutoCollect) {
+            val incomingStickers = msg.attachments.filter { it.kind == "sticker" }
+            if (incomingStickers.isNotEmpty()) {
+                val platform = runtimes[msg.platformId]
+                scope.launch {
+                    for (att in incomingStickers) {
+                        runCatching {
+                            val bytes = BotVision.download(platform, att) ?: return@runCatching
+                            val naming = stickers.suggestName(bytes, att.mime)
+                            val saved = stickers.add(bytes, att.mime, naming.name, naming.note, auto = true)
+                            if (saved != null) log("info", "收藏表情包「${saved.name}」（${msg.conversationName}）")
+                        }.onFailure { log("warn", "收藏表情包失败：${it.message}") }
+                    }
+                }
+            }
+        }
+
         val reply = try {
             resolve(msg, text, prefix)
         } catch (t: Throwable) {
@@ -245,13 +264,65 @@ class BotCore(
         if (reply.isNotBlank()) {
             // 插件回答带的按钮：能画真按钮的平台就画，不能的自动降级成文字提示
             val buttons = pendingButtons.remove(msg.platformId + ":" + msg.conversationId).orEmpty()
-            if (buttons.isEmpty()) {
-                send(msg.platformId, msg.conversationId, reply)
-            } else {
-                sendWithButtons(msg.platformId, msg.conversationId, reply, buttons)
-            }
+            deliverReply(msg, reply, buttons)
             _traffic.value = (listOf(BotLog(System.currentTimeMillis(), "out", "${msg.platformName} → ${msg.conversationName}: ${reply.take(90)}")) +
                 _traffic.value).take(80)
+        }
+    }
+
+    private val stickerTag = Regex("\\[表情包?[:：]\\s*([^\\]\\n]+)]")
+
+    /**
+     * 发回复：把 AI 写的 [表情:名字] 换成平台图片消息（Telegram / QQ 官方支持）；
+     * 认不出的名字或平台发不了图，退回文字 [表情：名字]。
+     */
+    private suspend fun deliverReply(msg: BotMessage, reply: String, buttons: List<String>) {
+        val platform = runtimes[msg.platformId]
+        if (platform == null) {
+            send(msg.platformId, msg.conversationId, reply)
+            return
+        }
+        val segments = ArrayList<Pair<String, Sticker?>>()
+        var last = 0
+        for (m in stickerTag.findAll(reply)) {
+            val before = reply.substring(last, m.range.first)
+            if (before.isNotBlank()) segments.add(before to null)
+            val name = m.groupValues[1].trim()
+            val sticker = if (settings.value.stickerEnabled) stickers.findByName(name) else null
+            if (sticker != null) {
+                segments.add("" to sticker)
+            } else {
+                segments.add(m.value to null)
+            }
+            last = m.range.last + 1
+        }
+        val tail = reply.substring(last)
+        if (tail.isNotBlank()) segments.add(tail to null)
+        if (segments.isEmpty()) return
+
+        val lastTextIndex = segments.indexOfLast { it.second == null && it.first.isNotBlank() }
+        segments.forEachIndexed { i, (text, sticker) ->
+            if (sticker == null) {
+                if (i == lastTextIndex && buttons.isNotEmpty()) {
+                    sendWithButtons(msg.platformId, msg.conversationId, text, buttons)
+                } else {
+                    send(msg.platformId, msg.conversationId, text)
+                }
+            } else {
+                val bytes = runCatching { stickers.fileOf(sticker).readBytes() }.getOrNull()
+                val ok = bytes != null && runCatching {
+                    platform.sendImage(msg.conversationId, bytes, sticker.mime)
+                }.getOrDefault(false)
+                if (!ok) {
+                    send(msg.platformId, msg.conversationId, "[表情：${sticker.name}]")
+                } else {
+                    log("info", "发送表情包「${sticker.name}」")
+                }
+            }
+        }
+        // 整条回复只有表情包时，按钮提示单独补一条，避免点不了
+        if (lastTextIndex < 0 && buttons.isNotEmpty()) {
+            send(msg.platformId, msg.conversationId, "请回复：" + buttons.joinToString("　") { "［$it］" })
         }
     }
 
@@ -367,8 +438,12 @@ class BotCore(
         val modelName = target?.let { listOf(it.name, it.model, it.baseUrl).joinToString(" ") }
             ?: engine.state.value.modelTitle
         val personaText = WhalePersona.compose(persona, modelName, target != null, settings.value)
+        val stickerNames = if (settings.value.stickerEnabled) stickers.promptList() else ""
+        val stickerBlock = if (stickerNames.isNotBlank())
+            "\n\n【表情包】合适的时候可以在回复里写 [表情:名字] 发一张表情包，名字必须和下面完全一致；最多发 1 个，不要每句都用，也不要在回复里解释这个格式。可用表情：$stickerNames"
+        else ""
         val composed = "当前时间：" + Clock.promptLine() + "。涉及日期、星期、时间的问题都以它为准。\n" +
-            personaText + kbBlock + webBlock
+            personaText + kbBlock + webBlock + stickerBlock
         val tuned = tunedSettings(composed)
 
         val raw: String
@@ -424,6 +499,30 @@ class BotCore(
         return !cfg?.modelRef.orEmpty().startsWith("remote:")
     }
 
+    /**
+     * /ping 回答「当前这个机器人真正会用的模型」：优先它绑定的云端端点，其次本机已载入的模型。
+     * 原来的实现只看本机引擎，云端机器人永远显示「无模型」。
+     */
+    private fun pingText(msg: BotMessage): String {
+        val cfg = store.platform(msg.platformId)
+        val st = engine.state.value
+        val remote = activeRemoteFor(cfg)
+        return when {
+            remote != null -> buildString {
+                append("pong · 云端 ").append(remote.model.ifBlank { remote.name })
+                append("（").append(remote.hostLabel).append("）")
+                if (remote.isLan) append(" · 局域网")
+                when (remotes?.onlineOf(remote.id)) {
+                    false -> append(" · 离线")
+                    true -> append(" · 在线")
+                    null -> append(" · 未探测")
+                }
+            }
+            st.loaded -> "pong · 本机 ${st.modelTitle} · 上下文 ${st.nCtx}"
+            else -> "pong · 还没有可用模型（本机未载入，也没绑定云端），先用 /models 看看"
+        }
+    }
+
     private fun tunedSettings(system: String): Settings {
         val base = settings.value
         val sys = if (!base.thinkingEnabled && system.isNotBlank()) "$system\n\n/no_think" else system
@@ -445,7 +544,8 @@ class BotCore(
 
         return when (name) {
             "help", "帮助" -> if (pluginOn("cmd_help")) helpText() else null
-            "ping" -> if (pluginOn("cmd_ping")) "pong · ${engine.state.value.modelTitle.ifBlank { "无模型" }} · 上下文 ${engine.state.value.nCtx}" else null
+            // 云端模型的机器人的本机引擎是空的，不能只报本机状态，否则 /ping 永远说「无模型」
+            "ping" -> if (pluginOn("cmd_ping")) pingText(msg) else null
             "reset", "清空" -> if (pluginOn("cmd_reset")) {
                 memory.remove("${msg.platformId}:${msg.conversationId}")
                 "已清空本会话上下文。"
@@ -498,9 +598,7 @@ class BotCore(
             "agents" -> store.agents.value.joinToString("\n") { "· ${it.name}：${it.prompt.take(40)}" }
                 .ifBlank { "还没有子代理" }
 
-            "model", "模型" -> engine.state.value.let {
-                if (it.loaded) "${it.modelTitle}\n${it.desc}\n上下文 ${it.nCtx} · ${it.nVocab} 词表" else "未载入模型"
-            }
+            "model", "模型" -> modelCommand(msg, arg)
 
             "time", "时间" -> Clock.stamp() + "\n（" + Clock.human() + "）\n时间来源：" + Clock.state.value.source
 
@@ -515,12 +613,102 @@ class BotCore(
         }
     }
 
+    /**
+     * /model：不带参数列出软件里加的所有模型（云端 / 局域网 / 本机），
+     * 带参数就按「/model 提供商 模型名」或「/model 序号」给当前机器人切换模型。
+     */
+    private fun modelCommand(msg: BotMessage, arg: String): String {
+        val cfg = store.platform(msg.platformId)
+        val list = remotes?.endpoints?.value.orEmpty()
+        val currentRef = cfg?.modelRef.orEmpty()
+
+        fun providerOf(ep: RemoteEndpoint): String = ep.name.ifBlank { ep.hostLabel }
+        fun modelOf(ep: RemoteEndpoint): String = ep.model.ifBlank { "local" }
+
+        fun apply(ref: String, label: String): String {
+            if (cfg == null) return "这个平台的配置还没建好，先在 App 的机器人页保存一下再试。"
+            store.upsertPlatform(cfg.copy(modelRef = ref))
+            return "已切换：$label\n之后的回复会使用这个模型。"
+        }
+
+        if (arg.isBlank()) {
+            val sb = StringBuilder("可用模型（复制对应指令发送即可切换，或发 /model 序号）：\n")
+            if (list.isEmpty()) {
+                sb.append("（还没有添加云端 / 局域网模型）\n")
+            } else {
+                list.forEachIndexed { index, ep ->
+                    sb.append(index + 1).append(". ").append(modelOf(ep))
+                        .append("  /model ").append(providerOf(ep)).append(' ').append(modelOf(ep))
+                    if (currentRef == "remote:${ep.id}") sb.append("  ← 当前")
+                    sb.append('\n')
+                }
+            }
+            val st = engine.state.value
+            sb.append(list.size + 1).append(". 本机 ").append(st.modelTitle.ifBlank { "未载入" })
+                .append("  /model local")
+            if (currentRef == "local") sb.append("  ← 当前")
+            sb.append('\n')
+            sb.append("/model 跟随全局（当前：")
+                .append(if (currentRef.isEmpty()) "跟随全局" else if (currentRef == "local") "本机" else "指定的云端模型")
+                .append("）")
+            // 能画按钮的平台（Telegram）直接给可点的切换按钮；其余平台看到上面的文字指令
+            pendingButtons[msg.platformId + ":" + msg.conversationId] =
+                list.map { "/model ${providerOf(it)} ${modelOf(it)}" }.take(10)
+            return sb.toString()
+        }
+
+        val lower = arg.trim()
+        if (lower.equals("local", true) || lower == "本机") {
+            return apply("local", "本机 · ${engine.state.value.modelTitle.ifBlank { "未载入" }}")
+        }
+        if (lower.equals("reset", true) || lower.equals("global", true) ||
+            lower == "跟随全局" || lower == "默认"
+        ) {
+            return apply("", "跟随全局")
+        }
+
+        val index = lower.toIntOrNull()
+        if (index != null) {
+            if (index in 1..list.size) {
+                val ep = list[index - 1]
+                return apply("remote:${ep.id}", "${providerOf(ep)} · ${modelOf(ep)}")
+            }
+            if (index == list.size + 1) {
+                return apply("local", "本机 · ${engine.state.value.modelTitle.ifBlank { "未载入" }}")
+            }
+            return "序号超出范围：1…${list.size + 1}。发送 /model 查看列表。"
+        }
+
+        val tokens = lower.split(Regex("\\s+"))
+        val provider = tokens.first()
+        val modelArg = tokens.drop(1).joinToString(" ")
+        val matches = list.filter { ep ->
+            val pOk = providerOf(ep).equals(provider, true) ||
+                ep.hostLabel.equals(provider, true) || ep.id.equals(provider, true)
+            val mOk = modelArg.isBlank() || ep.model.equals(modelArg, true) ||
+                ep.model.ifBlank { "local" }.equals(modelArg, true) ||
+                ep.label.equals(modelArg, true) || ep.id.equals(modelArg, true)
+            pOk && mOk
+        }
+        if (matches.size == 1) {
+            val ep = matches.first()
+            return apply("remote:${ep.id}", "${providerOf(ep)} · ${modelOf(ep)}")
+        }
+        if (matches.size > 1) {
+            return "「$arg」匹配到 ${matches.size} 个模型，请写全：\n" +
+                matches.joinToString("\n") { "/model ${providerOf(it)} ${modelOf(it)}" }
+        }
+        val byLabel = list.firstOrNull { it.label.equals(lower, true) || it.id.equals(lower, true) }
+        if (byLabel != null) return apply("remote:${byLabel.id}", "${providerOf(byLabel)} · ${modelOf(byLabel)}")
+        return "没找到模型「$arg」。发送 /model 查看可用列表和对应的切换指令。"
+    }
+
     private fun helpText(): String = buildString {
         append("可用指令：\n")
         append("/help 帮助\n/ping 存活检测\n/reset 清空本会话记忆\n")
         append("/persona [名字] 查看或切换人格\n/kb [关键词] 查询知识库\n")
         append("/ask 子代理名 问题 交给子代理回答\n/agents 子代理列表\n")
-        append("/model 当前模型\n/stats 运行状态\n/time 当前时间\n/calc 表达式 计算\n/whoami 会话信息\n")
+        append("/model 模型列表 / 切换（/model 提供商 模型名 或 /model 序号）\n/stats 运行状态\n/time 当前时间\n/calc 表达式 计算\n/whoami 会话信息\n")
         // 自定义插件（含内置的 /天气）——之前这里漏了，用户以为插件没生效
         val customs = plugins?.store?.plugins?.value.orEmpty().filter { it.enabled }
         if (customs.isNotEmpty()) {

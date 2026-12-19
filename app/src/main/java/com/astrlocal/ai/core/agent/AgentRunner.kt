@@ -268,7 +268,90 @@ class AgentRunner(private val container: AppContainer) {
             (if (ok) "已删除 $path" else "删除失败 $path") to ok
         }
 
+        "shell", "sh", "exec", "run_command" -> {
+            val cmd = args.optString("cmd").ifBlank { args.optString("command") }
+                .ifBlank { args.optString("script") }
+            if (cmd.isBlank()) "缺少 cmd" to false else {
+                val allowed = ask(AskRequest("shell", cmd.take(200), cmd.take(600)))
+                if (!allowed) "用户跳过了这条命令" to false
+                else runInSandbox(cmd, args)
+            }
+        }
+
+        "pack", "build_apk", "package" -> {
+            val dir = args.optString("dir").ifBlank { args.optString("path") }
+            val release = args.optBoolean("release", false)
+            val allowed = ask(AskRequest("pack", dir.ifBlank { "." }, "用内置 Gradle 工具链打包这个项目"))
+            if (!allowed) "用户跳过了打包" to false else runPack(dir, release)
+        }
+
         else -> "不支持的操作：$tool" to false
+    }
+
+    /** 让内置 Gradle 打包工作区里的项目，回传日志尾部和 APK 路径。 */
+    private suspend fun runPack(path: String, release: Boolean): Pair<String, Boolean> {
+        val dir = resolveProjectDir(path)
+            ?: return "找不到项目目录：$path（项目要放在工作区里，例如 apps/MyApp）" to false
+        if (!container.packager.hasGradle || !container.packager.hasJdk) {
+            val g = if (container.packager.hasGradle) "有" else "缺"
+            val j = if (container.packager.hasJdk) "有" else "缺"
+            return "工具链不全（Gradle $g，JDK $j）。请让用户在「开发 → AI 打包」里点一下下载，装好再试。" to false
+        }
+        _status.value = "正在打包（Gradle）…"
+        val tail = StringBuilder()
+        val result = container.packager.build(dir, release, container.settings.value.packSdkDir) { line ->
+            tail.append(line).append('\n')
+            if (tail.length > 12_000) tail.delete(0, tail.length - 8_000)
+        }
+        val text = buildString {
+            append(if (result.ok) "打包成功" else "打包失败（退出码 ${result.exitCode}）").append('\n')
+            result.apk?.let { append("APK：").append(it.absolutePath).append("（").append(it.length() / 1024).append(" KB）\n") }
+            if (result.apk == null && result.ok) append("没找到 APK 输出（检查模块名 / 构建配置）\n")
+            append("日志尾部：\n").append(tail.toString().trimEnd().takeLast(4000))
+        }
+        return text to result.ok
+    }
+
+    /** 把工具给的路径解析成工作区里的真实目录（相对路径 → 工作区兜底目录）。 */
+    private fun resolveProjectDir(path: String): java.io.File? {
+        val raw = path.trim()
+        val candidates = buildList {
+            if (raw.isBlank()) {
+                add(java.io.File(container.workspace.fallbackPath))
+            } else {
+                val f = java.io.File(raw)
+                if (f.isAbsolute) add(f)
+                add(java.io.File(container.workspace.fallbackPath, raw))
+            }
+        }
+        return candidates.firstOrNull { it.isDirectory }
+    }
+
+    /** 在 PRoot 沙箱里跑一条命令，收集输出（第一次会先解包 rootfs）。 */
+    private fun runInSandbox(cmd: String, args: JSONObject): Pair<String, Boolean> {
+        val sandbox = container.sandbox
+        val log = StringBuilder()
+        if (!sandbox.state.value.ready) {
+            sandbox.ensureReady { line -> if (log.length < 2000) log.append(line).append('\n') }
+        }
+        if (!sandbox.state.value.ready) {
+            return "沙箱初始化失败：${sandbox.state.value.message}" to false
+        }
+        val cwd = args.optString("cwd").ifBlank { "/root" }
+        val timeout = args.optInt("timeout", 60).coerceIn(5, 600)
+        val out = StringBuilder()
+        var truncated = false
+        val code = sandbox.runLine(cmd, cwd, { line ->
+            if (out.length < 6000) out.append(line).append('\n') else truncated = true
+        }, timeoutSec = timeout)
+        val body = out.toString().trimEnd()
+        val text = buildString {
+            if (log.isNotBlank()) append(log).append('\n')
+            append("退出码 ").append(code).append('\n')
+            append(if (body.isBlank()) "（无输出）" else body.take(6000))
+            if (truncated) append("\n…（输出过长，已截断）")
+        }
+        return text to (code == 0)
     }
 
     private fun argLabel(tool: String, args: JSONObject): String = when (tool) {
@@ -278,6 +361,10 @@ class AgentRunner(private val container: AppContainer) {
         "swipe" -> args.optString("dir").ifBlank { "dx=${args.optInt("dx")} dy=${args.optInt("dy")}" }
         "open" -> args.optString("app").ifBlank { args.optString("package") }
         "file_read", "file_write", "delete_file" -> args.optString("path")
+        "shell", "sh", "exec", "run_command" ->
+            args.optString("cmd").ifBlank { args.optString("command") }
+                .ifBlank { args.optString("script") }.take(60)
+        "pack", "build_apk", "package" -> args.optString("dir").ifBlank { args.optString("path") }
         "wait" -> "${args.optLong("ms", 800)}ms"
         else -> ""
     }
@@ -291,6 +378,8 @@ class AgentRunner(private val container: AppContainer) {
         "open" -> "打开应用…"
         "file_read" -> "读文件…"
         "file_write" -> "准备写文件…"
+        "shell", "sh", "exec", "run_command" -> "在沙箱里执行命令…"
+        "pack", "build_apk", "package" -> "正在打包…"
         else -> "执行 $tool…"
     }
 
@@ -317,6 +406,8 @@ class AgentRunner(private val container: AppContainer) {
 {"tool":"file_list"}
 {"tool":"file_read","args":{"path":"a.txt"}}
 {"tool":"file_write","args":{"path":"a.txt","content":"全文"}}
+{"tool":"shell","args":{"cmd":"uname -a"}}            在 Linux 沙箱（Alpine/PRoot，无 root）里跑一条命令
+{"tool":"pack","args":{"dir":"apps/MyApp","release":false}}  用内置 Gradle 工具链把工作区里的项目打包成 APK
 {"tool":"finish","args":{"answer":"给用户看的总结"}}
 
 规则：
@@ -324,6 +415,12 @@ class AgentRunner(private val container: AppContainer) {
 2. file_write 会弹窗询问用户是否覆盖原文件，用户拒绝时系统会自动另存为新文件，你要在 finish 里告诉用户最终路径。
 3. 最多 12 轮，不要重复同一个失败的操作；连续两次失败就 finish 说明卡在哪。
 4. finish 的 answer 用中文、简洁，写清楚做了什么、结果如何。
+5. shell 走内置 Alpine 沙箱：默认 cwd 是 /root，App 文件目录映射在 /host，AI 工作区映射在 /workspace
+   （工作区文件请在 /workspace 下读写，路径和 file_read / file_write 里一致）；
+   能跑 busybox 命令、能用 apk add 装包（联网）；每次执行都会先弹窗让用户确认，用户拒绝时不要重复同一条命令。
+   shell 的输出可能很长，只返回前 6000 字；需要看大文件时用 head / tail / grep 先截一下。
+6. pack 打的是 AI 工作区里的项目目录（相对路径即可，如 apps/MyApp）；工具链没装时会报缺什么，
+   你要告诉用户去「开发 → AI 打包」里下载 Gradle/JDK，装完再继续。打包成功后把 APK 路径告诉用户。
 """.trimIndent()
 
         /** 从模型输出里抠第一个完整的 JSON 对象。 */

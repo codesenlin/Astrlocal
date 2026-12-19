@@ -1,6 +1,11 @@
 package com.astrlocal.ai.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,201 +16,412 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astrlocal.ai.core.AppContainer
-import com.astrlocal.ai.core.Sandbox
+import com.astrlocal.ai.core.sandbox.ProotSandbox
 import com.astrlocal.ai.ui.components.GhostButton
 import com.astrlocal.ai.ui.components.GlassCard
 import com.astrlocal.ai.ui.components.Pill
 import com.astrlocal.ai.ui.components.PrimaryButton
 import com.astrlocal.ai.ui.components.SectionHeader
 import com.astrlocal.ai.ui.theme.Palette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 private val Mono = FontFamily.Monospace
 
+private const val MAX_LINES = 600
+
+private enum class Kind { Cmd, Out, Err, Info }
+
+private data class TermLine(val text: String, val kind: Kind)
+
+private val HELP = listOf(
+    "uname -a             内核与架构",
+    "cat /etc/alpine-release   guest 版本",
+    "apk update && apk add --no-cache gcc   装编译器（约 100MB，要网）",
+    "apk add --no-cache python3           Alpine 自带的 python3",
+    "ls /host              App 的私有目录（文件和模型都在这里）",
+    "echo \$PATH            guest 的 PATH 是 Alpine 的",
+    "clear                 清屏",
+    "每条命令都是一个新的 proot 进程；cd 由界面记住，不需要你手动拼路径"
+)
+
 /**
- * 沙箱：把 Termux 当作外挂的 Linux。
+ * Linux 沙箱终端：Alpine rootfs + PRoot，全部在 App 私有目录里，不装 Termux。
  *
- * 这一页不假装「点一下就有 Debian 桌面」—— 自带的 proot 在 targetSdk≥29 上 exec 不起来，
- * 所以走官方允许的外部命令通道，用户自己决定装不装、开不开。
+ * 这里的所有阻塞动作（解包、起 proot）都在 Dispatchers.IO 上跑，输出经 Channel 回主线程，
+ * UI 线程不做任何文件或进程操作。
  */
 @Composable
-fun SandboxScreen(container: AppContainer) {
-    val context = LocalContext.current
-    var installed by remember { mutableStateOf(Sandbox.isInstalled(context)) }
-    var canRun by remember { mutableStateOf(Sandbox.canRunCommands(context)) }
-    var others by remember { mutableStateOf(Sandbox.installedOthers(context)) }
-    var command by rememberSaveable { mutableStateOf("pkg install python -y") }
-    var hint by remember { mutableStateOf("") }
+fun SandboxScreen(container: AppContainer, onBack: () -> Unit = {}) {
+    val sandbox = container.sandbox
+    val state by sandbox.state.collectAsState()
+    val scope = rememberCoroutineScope()
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            GlassCard(Modifier.fillMaxWidth()) {
-                SectionHeader(
-                    title = "沙箱状态",
-                    subtitle = "Termux 是 Android 上唯一合规的 Linux 环境",
-                    trailing = {
-                        Pill(
-                            if (installed && canRun) "可用" else if (installed) "待授权" else "未安装",
-                            when {
-                                installed && canRun -> Palette.Green
-                                installed -> Palette.Amber
-                                else -> Palette.TextFaint
-                            }
-                        )
-                    }
-                )
-                Spacer(Modifier.height(10.dp))
-                StatusLine("Termux", if (installed) "已安装" else "未安装", installed)
-                StatusLine("外部命令权限", if (canRun) "已授予" else "未授予（需要 Termux 侧开启）", canRun)
-                if (others.isNotEmpty()) {
-                    StatusLine("其他环境", others.joinToString("、"), true)
+    var lines by remember { mutableStateOf(listOf<TermLine>()) }
+    var input by rememberSaveable { mutableStateOf("") }
+    var cwd by rememberSaveable { mutableStateOf("/root") }
+    var running by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val outbox = remember { Channel<TermLine>(Channel.UNLIMITED) }
+
+    fun echo(text: String, kind: Kind = Kind.Out) {
+        outbox.trySend(TermLine(text, kind))
+    }
+
+    LaunchedEffect(outbox) {
+        for (line in outbox) {
+            lines = (lines + line).takeLast(MAX_LINES)
+        }
+    }
+
+    LaunchedEffect(lines.size) {
+        if (lines.isNotEmpty()) listState.animateScrollToItem(lines.size - 1)
+    }
+
+    fun run(text: String) {
+        val cmd = text.trim()
+        if (cmd.isEmpty() || running) return
+        echo("$cwd $ $cmd", Kind.Cmd)
+        when {
+            cmd == "clear" -> {
+                lines = emptyList()
+                return
+            }
+            cmd == "help" -> {
+                HELP.forEach { echo(it, Kind.Info) }
+                return
+            }
+            cmd == "cd" || cmd.startsWith("cd ") -> {
+                val arg = cmd.removePrefix("cd").trim().ifBlank { "/root" }
+                val target = resolveDir(cwd, arg)
+                val host = File(sandbox.hostPathOf(target))
+                if (host.isDirectory) {
+                    cwd = target
+                    echo("→ $target", Kind.Info)
+                } else {
+                    echo("cd: $arg: 没有这个目录", Kind.Err)
                 }
-                Spacer(Modifier.height(12.dp))
-                Row {
-                    PrimaryButton(
-                        text = if (installed) "打开 Termux" else "去安装 Termux",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            if (installed) {
-                                hint = if (Sandbox.open(context)) "已切到 Termux 的终端窗口" else "没能拉起 Termux"
-                            } else {
-                                Sandbox.openUrl(context, Sandbox.INSTALL_URL)
-                                hint = "已打开 F-Droid 页面，装完回来点「刷新」"
-                            }
-                        }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    GhostButton(
-                        text = "刷新",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            installed = Sandbox.isInstalled(context)
-                            canRun = Sandbox.canRunCommands(context)
-                            others = Sandbox.installedOthers(context)
-                            hint = "状态已刷新"
-                        }
-                    )
-                }
-                if (hint.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(hint, style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
-                }
+                return
             }
         }
+        if (!sandbox.state.value.ready) {
+            echo("沙箱还没初始化：先点上面的「初始化」", Kind.Err)
+            return
+        }
+        running = true
+        // apk 要下载上百 MB，默认 120s 不够；其它命令维持 120s 免得卡死界面
+        val timeout = if (cmd.startsWith("apk ")) 900 else 120
+        scope.launch {
+            val code = withContext(Dispatchers.IO) {
+                sandbox.runLine(cmd, cwd, { line -> echo(line, Kind.Out) }, timeoutSec = timeout)
+            }
+            echo("（退出码 $code）", if (code == 0) Kind.Info else Kind.Err)
+            running = false
+        }
+    }
 
-        item {
-            GlassCard(Modifier.fillMaxWidth()) {
-                SectionHeader(title = "在沙箱里执行命令", subtitle = "命令会递进 Termux 的终端，你能看见它跑")
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = command,
-                    onValueChange = { command = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono, fontSize = 12.5.sp),
-                    minLines = 2,
-                    label = { Text("命令", style = MaterialTheme.typography.bodySmall) }
-                )
-                Spacer(Modifier.height(10.dp))
-                Row {
-                    PrimaryButton(
-                        text = "执行",
-                        modifier = Modifier.weight(1f),
-                        enabled = command.isNotBlank(),
-                        onClick = {
-                            hint = when {
-                                !installed -> "先装 Termux"
-                                Sandbox.run(context, command) -> "已递给 Termux，切过去就能看到输出"
-                                else -> "Termux 拒绝了：先在 Termux 里执行 echo \"allow-external-apps=true\" >> ~/.termux/termux.properties 再重启它"
-                            }
-                        }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    GhostButton(
-                        text = "只打开终端",
-                        modifier = Modifier.weight(1f),
-                        onClick = { Sandbox.open(context) }
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
+    Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp)) {
+        // 顶栏：返回 + 状态（App 的 TopBar 在上面，这里只做本页的返回与版本）
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Rounded.ArrowBack, "返回", tint = Palette.Text)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Linux 沙箱", style = MaterialTheme.typography.titleLarge, color = Palette.Text)
                 Text(
-                    "常用：pkg install python -y ／ pkg install clang -y ／ apt update && apt upgrade -y ／ ls -la",
-                    style = MaterialTheme.typography.bodySmall,
+                    if (state.ready) "Alpine ${state.alpineVersion} · proot 用户态 · 无 root"
+                    else "Alpine rootfs 内置在 APK 里，解包后即可用",
+                    style = MaterialTheme.typography.labelMedium,
                     color = Palette.TextFaint
                 )
             }
+            Pill(
+                when {
+                    state.busy -> "准备中"
+                    state.ready -> "就绪"
+                    else -> "未初始化"
+                },
+                when {
+                    state.busy -> Palette.Amber
+                    state.ready -> Palette.Green
+                    else -> Palette.TextFaint
+                }
+            )
         }
 
-        item {
-            GlassCard(Modifier.fillMaxWidth()) {
-                SectionHeader(title = "为什么不能直接内置 Linux", subtitle = "这几条是试过的，不是猜的")
-                Spacer(Modifier.height(8.dp))
-                Reason(
-                    "1. 自带 rootfs 跑不起来",
-                    "Android 10 起，targetSdk ≥ 29 的应用数据目录是 noexec，解压出来的 /bin/bash 一 exec 就是 EACCES。Termux 能用是因为它把 targetSdk 停在 28。"
-                )
-                Reason(
-                    "2. 自带 CPython 也不行",
-                    "Chaquopy 的仓库 repo.chaquo.com 连不上，Maven 上也没有它的制品；自己编 libpython 需要一整套 NDK 交叉编译链，体积会再涨 40MB 起。"
-                )
-                Reason(
-                    "3. 所以用 Termux 当外挂",
-                    "它就是完整的 Linux：apt、python、gcc、node 都有，图形界面就是它自己的终端窗口。装不装、开不开由你决定。"
-                )
-            }
+        if (!state.ready) {
+            InitCard(
+                busy = state.busy,
+                message = state.message,
+                rootfs = state.rootfs.ifBlank { sandbox.rootfs.absolutePath },
+                onInit = {
+                    if (!state.busy) {
+                        echo("开始解包 rootfs…", Kind.Info)
+                        scope.launch {
+                            // ensureReady 自己会写 state；这里只等它跑完
+                            withContext(Dispatchers.IO) {
+                                sandbox.ensureReady { line -> echo(line, Kind.Info) }
+                            }
+                            echo(
+                                if (sandbox.state.value.ready) "可以用了：试试 uname -a" else "初始化没成功，看上面的报错",
+                                if (sandbox.state.value.ready) Kind.Info else Kind.Err
+                            )
+                        }
+                    }
+                },
+                onRefresh = { sandbox.refresh() }
+            )
+            Spacer(Modifier.height(10.dp))
         }
 
-        item {
-            GlassCard(Modifier.fillMaxWidth()) {
-                SectionHeader(title = "第一次用：三步", subtitle = "第 3 步不做，本应用就递不进命令")
-                Spacer(Modifier.height(8.dp))
-                Sandbox.steps.forEachIndexed { i, s ->
-                    Row(Modifier.padding(bottom = 8.dp)) {
-                        Text("${i + 1}.", style = MaterialTheme.typography.bodyMedium, color = Palette.VioletSoft)
-                        Spacer(Modifier.width(8.dp))
-                        Text(s, style = MaterialTheme.typography.bodyMedium, color = Palette.Text)
+        // 终端本体
+        GlassCard(
+            Modifier.weight(1f).fillMaxWidth(),
+            padding = 0.dp,
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(Color(0xFF05070B))
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(12.dp)
+                    ) {
+                        if (lines.isEmpty()) {
+                            item {
+                                Text(
+                                    if (state.ready) "输入 help 看示例命令"
+                                    else "先初始化 rootfs，然后就能在这里跑 Alpine 的命令",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = Mono,
+                                        fontSize = 12.sp
+                                    ),
+                                    color = Palette.TextFaint
+                                )
+                            }
+                        }
+                        items(lines.size) { i ->
+                            val l = lines[i]
+                            Text(
+                                l.text,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = Mono,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                ),
+                                color = when (l.kind) {
+                                    Kind.Cmd -> Palette.VioletSoft
+                                    Kind.Err -> Palette.Rose
+                                    Kind.Info -> Palette.Teal
+                                    Kind.Out -> Palette.Text
+                                }
+                            )
+                        }
+                    }
+                    if (running) {
+                        Row(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Palette.Amber.copy(alpha = 0.16f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("运行中", style = MaterialTheme.typography.labelMedium, color = Palette.Amber)
+                        }
+                    }
+                }
+
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Palette.BgElevated)
+                        .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "$cwd $",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono, fontSize = 12.sp),
+                        color = Palette.VioletSoft
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = Mono,
+                            fontSize = 12.5.sp
+                        ),
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                "uname -a",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono, fontSize = 12.sp),
+                                color = Palette.TextFaint
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            run(input)
+                            input = ""
+                        })
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    IconButton(
+                        onClick = {
+                            run(input)
+                            input = ""
+                        },
+                        enabled = !running && input.isNotBlank()
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, "运行", tint = Palette.VioletSoft)
                     }
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun StatusLine(label: String, value: String, ok: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = Palette.TextFaint)
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuickCmd("uname -a") { input = "uname -a"; run("uname -a") }
+            QuickCmd("apk add gcc") { input = "apk add --no-cache gcc"; run("apk add --no-cache gcc") }
+            QuickCmd("python3") { input = "python3 -V"; run("python3 -V") }
+            QuickCmd("cd /host") { input = "cd /host"; run("cd /host") }
+            QuickCmd("help") { run("help") }
+            QuickCmd("清屏") {
+                lines = emptyList()
+            }
+        }
+        Spacer(Modifier.height(6.dp))
         Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (ok) Palette.Green else Palette.Amber
+            "guest 的 /host = ${sandbox.hostDir.absolutePath}",
+            style = MaterialTheme.typography.labelMedium,
+            color = Palette.TextFaint
         )
     }
 }
 
 @Composable
-private fun Reason(title: String, body: String) {
-    Column(Modifier.padding(bottom = 10.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = Palette.Text)
-        Spacer(Modifier.height(2.dp))
-        Text(body, style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint, lineHeight = 18.sp)
+private fun InitCard(
+    busy: Boolean,
+    message: String,
+    rootfs: String,
+    onInit: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    GlassCard(Modifier.fillMaxWidth()) {
+        SectionHeader(
+            title = "首次使用需要初始化（约 5 秒）",
+            subtitle = "解包 4MB Alpine minirootfs 到应用私有目录，之后不用联网",
+            trailing = { Pill(if (busy) "解包中" else "待解包", if (busy) Palette.Amber else Palette.TextFaint) }
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            message,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
+            color = Palette.TextDim
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "rootfs：$rootfs",
+            style = MaterialTheme.typography.labelMedium,
+            color = Palette.TextFaint
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PrimaryButton(
+                text = if (busy) "解包中…" else "初始化",
+                modifier = Modifier.weight(1f),
+                enabled = !busy,
+                onClick = onInit
+            )
+            GhostButton(
+                text = "刷新状态",
+                modifier = Modifier.weight(1f),
+                onClick = onRefresh
+            )
+        }
     }
+}
+
+@Composable
+private fun QuickCmd(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(1.dp, Palette.Stroke, RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium.copy(fontFamily = Mono),
+            color = Palette.TextDim
+        )
+    }
+}
+
+/** guest 里的相对路径 → 绝对路径（只做字符串规整，真正是否存在由 host 上的目录判断）。 */
+private fun resolveDir(cwd: String, arg: String): String {
+    val base = if (arg.startsWith("/")) arg else if (cwd == "/") "/$arg" else "$cwd/$arg"
+    val out = ArrayDeque<String>()
+    base.split('/').forEach { part ->
+        when (part) {
+            "", "." -> Unit
+            ".." -> if (out.isNotEmpty()) out.removeLast()
+            else -> out.addLast(part)
+        }
+    }
+    return "/" + out.joinToString("/")
 }

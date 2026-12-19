@@ -30,6 +30,8 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
@@ -37,6 +39,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WifiFind
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +79,7 @@ import com.astrlocal.ai.core.ModelCatalog
 import com.astrlocal.ai.core.ModelEntry
 import com.astrlocal.ai.core.PairClient
 import com.astrlocal.ai.core.RemoteEndpoint
+import com.astrlocal.ai.core.RemoteDiscovery
 import com.astrlocal.ai.ui.components.DividerLine
 import com.astrlocal.ai.ui.components.Dot
 import com.astrlocal.ai.ui.components.FitBadge
@@ -85,6 +90,7 @@ import com.astrlocal.ai.ui.components.PrimaryButton
 import com.astrlocal.ai.ui.components.SectionHeader
 import com.astrlocal.ai.ui.components.StatChip
 import com.astrlocal.ai.ui.theme.Palette
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -389,17 +395,86 @@ fun ModelHubScreen(container: AppContainer, onGoChat: () -> Unit) {
                     val online = remember(remotes, probeEpoch) {
                         remotes.associate { it.id to container.remotes.onlineOf(it.id) }
                     }
-                    remotes.forEach { ep ->
-                        RemoteRow(
-                            ep = ep,
-                            online = online[ep.id],
-                            active = settings.activeModelId == "remote:${ep.id}",
-                            onClick = { container.selectRemote(ep) },
-                            onDelete = {
-                                container.forgetRemote(ep.id)
-                                probeEpoch++
+                    // 同一个地址算同一个提供商：一个提供商下面挂多个模型，展开才能选
+                    var collapsed by remember { mutableStateOf(setOf<String>()) }
+                    remotes.groupBy { "${it.source}|${it.baseUrl}" }.forEach { (key, eps) ->
+                        val first = eps.first()
+                        val open = key !in collapsed
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { collapsed = if (open) collapsed + key else collapsed - key }
+                                .padding(vertical = 6.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Dot(if (eps.any { online[it.id] == true }) Palette.Green else Palette.TextFaint)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    first.name.ifBlank { RemoteEndpoint.hostOf(first.baseUrl) },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Palette.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${eps.size} 个模型 · ${first.baseUrl}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Palette.TextFaint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                        )
+                            Spacer(Modifier.width(6.dp))
+                            Pill(if (first.isLan) "局域网" else "云端", if (first.isLan) Palette.VioletSoft else Palette.Teal)
+                            Icon(
+                                if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (open) "收起" else "展开",
+                                tint = Palette.TextDim,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (open) {
+                            eps.forEach { ep ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 22.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { container.selectRemote(ep) }
+                                        .padding(vertical = 5.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        if (ep.model.isBlank() || ep.model == "local") "自动（服务端决定）" else ep.model,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Palette.Text,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (settings.activeModelId == "remote:${ep.id}") {
+                                        Pill("使用中", Palette.Green, filled = true)
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            container.forgetRemote(ep.id)
+                                            probeEpoch++
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "移除",
+                                            tint = Palette.TextFaint,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -476,19 +551,35 @@ fun ModelHubScreen(container: AppContainer, onGoChat: () -> Unit) {
     if (showCloud) {
         CloudModelDialog(
             onDismiss = { showCloud = false },
-            onAdd = { name, baseUrl, apiKey, model ->
-                val ep = RemoteEndpoint(
-                    id = RemoteEndpoint.guessId(baseUrl),
-                    name = name.ifBlank { model },
-                    baseUrl = RemoteEndpoint.sanitizeBase(baseUrl),
-                    apiKey = apiKey.trim(),
-                    model = model.trim(),
-                    source = "cloud"
-                )
-                container.remotes.upsert(ep)
+            onAdd = { name, baseUrl, apiKey, models ->
+                val base = RemoteEndpoint.sanitizeBase(baseUrl)
+                val key = apiKey.trim()
+                // 一个模型一条记录：同一 baseUrl 靠 guessId(base, model) 区分开，
+                // 聊天页的模型下拉里就变成了 N 个可切换的条目。
+                // 一个都没选 / 都没填时退回老语义：model = "local"，让服务端决定用哪个。
+                val wanted = models
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .ifEmpty { listOf("local") }
+                // 没填显示名就用主机名，比事后显示 id 好认；多条记录共用同一个名字，靠 label 里的模型名区分
+                val label = name.trim().ifBlank { RemoteEndpoint.hostOf(base) }
+                val eps = wanted.map { m ->
+                    RemoteEndpoint(
+                        id = RemoteEndpoint.guessId(base, m),
+                        name = label,
+                        baseUrl = base,
+                        apiKey = key,
+                        model = m,
+                        source = "cloud"
+                    )
+                }
+                container.remotes.upsertMany(eps)
                 showCloud = false
                 scope.launch {
-                    container.remotes.setOnline(ep.id, container.remote.probe(ep))
+                    // 同一个地址的探活结论必然一样，只探第一条，省掉 N-1 次往返
+                    val ok = container.remote.probe(eps.first())
+                    eps.forEach { container.remotes.setOnline(it.id, ok) }
                     probeEpoch++
                 }
             }
@@ -700,7 +791,7 @@ private fun RemoteRow(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                ep.display,
+                ep.label,
                 style = MaterialTheme.typography.bodyMedium,
                 color = Palette.Text,
                 maxLines = 1,
@@ -826,19 +917,30 @@ private fun HubField(
 @Composable
 private fun CloudModelDialog(
     onDismiss: () -> Unit,
-    onAdd: (name: String, baseUrl: String, apiKey: String, model: String) -> Unit
+    onAdd: (name: String, baseUrl: String, apiKey: String, models: List<String>) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var baseUrl by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    // ---- 「拉取可用模型」的结果：服务端返回的 id 列表 + 用户勾中的那几条
+    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var picked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    val toggle: (String) -> Unit = { id ->
+        picked = if (id in picked) picked - id else picked + id
+    }
 
     HubDialogShell(
         title = "添加云端模型",
         subtitle = "任何 OpenAI 兼容接口：官方 API、中转站、自建服务都行。",
         onDismiss = onDismiss
     ) {
-        HubField("显示名", name, { name = it }, placeholder = "OpenAI GPT-4o mini")
+        HubField("提供商名称", name, { name = it }, placeholder = "DeepSeek", hint = "一个提供商下面可以挂多个模型，拉取列表后勾选多个即可")
         HubField(
             "接口地址",
             baseUrl,
@@ -848,15 +950,140 @@ private fun CloudModelDialog(
             keyboardType = KeyboardType.Uri
         )
         HubField("API Key", apiKey, { apiKey = it }, placeholder = "sk-…", password = true)
-        HubField("模型名", model, { model = it }, placeholder = "gpt-4o-mini")
+
+        // 地址 + 密钥填好就能问服务端「你有哪些模型」，省得手抄模型名
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GhostButton(
+                text = if (loading) "正在拉取…" else "拉取可用模型",
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.Refresh,
+                enabled = baseUrl.isNotBlank() && !loading
+            ) {
+                error = ""
+                loading = true
+                models = emptyList()
+                picked = emptySet()
+                scope.launch {
+                    try {
+                        val ids = RemoteDiscovery.discoverModels(baseUrl, apiKey)
+                        models = ids
+                        if (ids.isEmpty()) {
+                            error = "服务没返回模型列表，可以在下面手填模型名"
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        // 失败原因原样给用户看：401 是密钥、404 是地址，两种改法完全不同
+                        error = t.message ?: "拉取失败"
+                    } finally {
+                        loading = false
+                    }
+                }
+            }
+        }
+
+        if (models.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "已选 ${picked.size} / ${models.size} 个",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (picked.isEmpty()) Palette.TextFaint else Palette.Teal,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "全选",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Palette.VioletSoft,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { picked = models.toSet() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                Text(
+                    "全不选",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Palette.TextDim,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { picked = emptySet() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            // 固定高度的滚动框：对话框外壳本身是 verticalScroll，内层必须有个有界高度
+            LazyColumn(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 190.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.03f))
+                    .padding(vertical = 2.dp)
+            ) {
+                items(models, key = { it }) { id ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { toggle(id) }
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = id in picked,
+                            onCheckedChange = { toggle(id) },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = Palette.Violet,
+                                checkmarkColor = Color(0xFF04120F),
+                                uncheckedColor = Palette.TextFaint
+                            )
+                        )
+                        Text(
+                            id,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Palette.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "勾中的每个模型都会单独加进列表，聊天页里可以分开切换。",
+                style = MaterialTheme.typography.labelSmall,
+                color = Palette.TextFaint
+            )
+        }
+
+        if (error.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(error, style = MaterialTheme.typography.labelSmall, color = Palette.Rose)
+        }
+
+        Spacer(Modifier.height(10.dp))
+        HubField(
+            "模型名",
+            model,
+            { model = it },
+            placeholder = "gpt-4o-mini",
+            hint = "拉不到列表时手填；留空 = 不指定模型（记为 local，交给服务端决定）"
+        )
+
         Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GhostButton("取消", Modifier.weight(1f)) { onDismiss() }
             PrimaryButton(
-                "添加",
+                if (picked.isEmpty()) "添加" else "添加 ${picked.size} 个模型",
                 Modifier.weight(1f),
-                enabled = baseUrl.isNotBlank() && model.isNotBlank()
-            ) { onAdd(name, baseUrl, apiKey, model) }
+                enabled = baseUrl.isNotBlank()
+            ) {
+                // 按列表顺序回传，写盘顺序跟着 UI 显示顺序走
+                val chosen = if (picked.isNotEmpty()) models.filter { it in picked } else listOf(model)
+                onAdd(name, baseUrl, apiKey, chosen)
+            }
         }
     }
 }

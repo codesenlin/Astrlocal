@@ -12,7 +12,7 @@ import android.net.Uri
  *  - 直接把 proot + Debian rootfs 塞进 APK：Android 10 起，targetSdk ≥ 29 的应用，
  *    数据目录是 noexec 挂载的，rootfs 里的 `/bin/bash` 根本 exec 不起来（返回 EACCES）。
  *    Termux 能用是因为它把 targetSdk 停在 28，我们不打算为了这个把整个 App 降级。
- *  - 自带 CPython：Chaquopy 的仓库（repo.chaquo.com）不可达，Maven 上也没有它的制品。
+ *  - 自带 CPython：已改用 Chaquopy（16.0.0）把 libpython3.12.so 打进 APK，进程内跑，见 core/py/PyRuntime.kt；
  *
  * 所以这里做的是「把 Termux 当成官方允许的外挂沙箱」：用户自己决定装不装、开不开，
  * 我们用 RUN_COMMAND 把命令递进去，界面留在 Termux 里 —— 它本来就是完整的 Linux

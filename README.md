@@ -6,10 +6,54 @@
 AI 机器人主机，并对局域网/公网暴露 OpenAI 兼容接口。
 
 - 包名：`com.astrlocal.ai`
-- 版本：1.9.0（versionCode 15）
+- 版本：1.9.5（versionCode 20）
 - 最低系统：Android 8.0（API 26），**仅 arm64-v8a**
 - 推理：llama.cpp b12921 静态库 + JNI 进程内运行（CPU，纯离线）
+- 脚本：内置 CPython 3.12（Chaquopy，libpython3.12.so 在 APK 内）
+- 沙箱：内置 PRoot 5.1 + Alpine 3.20 minirootfs（4 MB，随包）
 
+## 1.9.5 更新（机器人表情包）
+
+| 项目 | 说明 |
+| --- | --- |
+| 表情包图库 | 机器人页新增「表情包」：可手动添加图片、起名字、写一句画面说明并改名/删除；AI 提示词里会带上所有名字，合适时在回复里写 `[表情:名字]` 就会发出来（最多 1 个） |
+| 识图自动取名 | 添加表情包时用本机 ML Kit 认字 + 画面标签自动拟名（如「笑死」「猫」），可手动改 |
+| 自动收藏群友表情包 | 群里别人发的表情包（含 QQ 官方 / Telegram）自动下载收藏并用识图取名，重复图片按内容去重；可在表情包页关闭 |
+| 发得出表情包 | Telegram 用 sendPhoto / sendSticker，QQ 官方走富媒体上传（`/v2/groups|users/{id}/files` → `msg_type:7`）后发图，群聊私聊都支持；平台发不了图时退回文字 `[表情：名字]` |
+| 开关 | 「机器人使用表情包」「自动收藏群里的表情包（识图自动取名）」两个开关都在表情包页 |
+| 内置打包升级 | 「AI 打包」移植打包助手 v1.2：Gradle 8.5 + Termux bionic openjdk-17（.deb，按架构自动下载并装依赖闭包，不再需要手填 Temurin 地址），自带 ar/tar/xz 解包；Android 10+ 通过 linker64 启动 java，打包前自动修 0775 权限，自动找 /sdcard/Android/Sdk 等常见 SDK 位置 |
+
+## 1.9.4 更新（AI 工具不再卡无障碍 + AI 打包 + 模型分组）
+
+| 项目 | 说明 |
+| --- | --- |
+| 不开无障碍也能用 AI | 「操控」开关不再强制要求无障碍权限：沙箱 `shell`、文件读写、`pack` 打包都能用；只有屏幕点击 / 滑动这类动作需要无障碍，没开时 AI 会提示你去开 |
+| AI 打包（Gradle） | 把 AppPackager 的 Gradle + JDK 工具链搬了进来：开发页「AI 打包」下载 Gradle / JDK（地址可填，需要 aarch64 的 Linux JDK，比如 Termux 打包版 openjdk-17）、填 SDK 路径和项目目录即可开始打包；操控模式新增 `pack` 工具，AI 改完工程可以自己调工具链出 APK（弹窗确认 → assembleDebug / assembleRelease → 回传 APK 路径和日志尾部） |
+| 模型按提供商分组 | 模型页与聊天页的模型选择器改成「一个提供商 → 多个模型」：同一地址的模型折叠在一组里（显示在线状态和模型数量），点开选具体模型；云端添加框改称「提供商名称」 |
+| 机器人 /model 切换 | `/model` 列出软件里全部模型（本机 + 云端），每条给出 `/model 提供商 模型名` 示例；`/model DeepSeek DeepSeek-v4.1-Flash-1214` 或 `/model 2` 直接切换当前平台模型（Telegram 带可点按钮）；`/model local` 切本机，`/model 跟随全局` 恢复跟随全局 |
+| 附件只显示文件名 | 聊天里上传的文件在消息气泡里只显示文件名标签，不再把附件全文铺出来；输入框上方的附件条也只显示名字 |
+
+## 1.9.3 更新（AI 能自己用沙箱了）
+
+| 项目 | 说明 |
+| --- | --- |
+| AI 沙箱工具 | 「手机操控」模式新增 `shell` 工具：AI 可以写 `{"tool":"shell","args":{"cmd":"uname -a"}}`，在内置 PRoot/Alpine 沙箱里跑命令。`cwd` 默认 `/root`，可选 `cwd` / `timeout`（5–600 秒） |
+| 执行前确认 | 每次跑命令前都会弹窗「可以在沙箱里执行这条命令吗？」，确认后执行；拒绝后 AI 不得重复同一命令。非操控模式不跑工具 |
+| 输出回传 | 回传退出码 + stdout/stderr，最多 6000 字；超出会注明截断并提示用 `head/tail/grep` 缩小范围。`/host` 就是应用工作区，AI 可用 cat/sed 读写，也可 `apk add` 装工具（需联网） |
+| 怎么用 | 聊天页打开「操控」开关，说「用沙箱看看系统版本 / 装个 gcc / 统计工作区里有多少个 json」即可 |
+
+## 1.9.2 更新（真 Linux 沙箱 + 云端多模型）
+
+| 项目 | 说明 |
+| --- | --- |
+| Linux 沙箱 | 不再依赖 Termux。APK 内打包 **PRoot 5.1.107** + **Alpine 3.20 minirootfs**（4 MB）`uname -a`、`apk add --no-cache gcc`、`python3` 都能直接跑；`/host` 映射到应用私有目录。原理：proot 从 `nativeLibraryDir` 运行，用 ptrace 在用户态拦截 guest 的 `execve`，所以 rootfs 所在的 `filesDir`（noexec）不影响 |
+| 沙箱实现细节 | `libproot.so` 即 Termux 的 proot（DT_NEEDED 里 `libtalloc.so.2` → `libtalloc.so`，改的是 `.dynstr` 里 `.2` 那两字节，长度不变）；loader 用 `PROOT_LOADER` 指到 `libproot_loader.so`；rootfs 解包是自写的 gzip+tar 解析器（pax/GNU longname、`../` 越界拦截、恢复执行位），首次约 5 秒 |
+| 云端多模型 | 云端对话框新增「拉取可用模型」：按 `{base}/models` → `{base}/v1/models` → `{base}/model` 顺序试探，兼容 `{"data":[{"id"}]}` / `{"models":[{"name"}]}` / 裸数组；多选后一次写入 N 条端点（同 baseUrl 不同 model），聊天页与机器人页自动可选 |
+| 去重与探活 | `guessId(base, model)` 保证同 base+model 稳定复用；`probeRemotes()` 改成按 `(baseUrl, apiKey)` 分组只探一次 |
+| /ping 修复 | 云端机器人过去永远回「无模型」——它只看本机引擎。现在按「机器人绑定的云端端点 → 本机已载入模型」的顺序报，附在线/局域网/未探测状态 |
+| model 字段 | `model == "local"` 时不再把 `"local"` 当模型名发出去（部分服务会 400），改成省略该字段 |
+
+⚠ 沙箱的**真机行为未验证**：本机 `adb devices` 为空。最大风险是「从 `nativeLibraryDir` 直接 exec 名为 `lib*.so` 的 ELF」在部分 ROM 上被拒（SELinux 或后缀限制）。若报 EACCES，退路是用 `/system/bin/linker64 libproot.so …` 启动。
 ## 与 AstrBot 的关系
 
 本项目的机器人功能是**独立实现**，不是 AstrBot 的分支、移植或衍生作品：
@@ -27,7 +71,8 @@ AI 机器人主机，并对局域网/公网暴露 OpenAI 兼容接口。
 | --- | --- |
 | 机器人看图 | 平台层新增 BotAttachment（图片/表情包/文件），Telegram 解 photo/sticker/document，QQ 官方解 d.attachments 的 content_type 与 content_type=gif。收到图后两条路并行：**云端多模态模型**直接发 image_url（data URL，最多 2 张）；**本地模型**走 BotVision——ML Kit 中文 OCR 认字 + 图像标签，把「画面标签 / 图中文字」压成一句注记塞进提示词 |
 | 表情包 | Telegram 的 sticker 会走 OCR+标签，不转 data URL；纯表情包（无文字）也会触发回复，不再因为 	ext 为空被丢掉 |
-| 沙箱 | 新增「沙箱」页：检测 Termux / Termux:API，装了就能 RUN_COMMAND 直接跑 bash（Python、gcc、git 都在里面），没装给 F-Droid 安装引导；命令只从本机发出，AI 侧也有 shell/un_python 走同一个执行器 |
+| 沙箱 | 新增「沙箱」页：检测 Termux / Termux:API，装了就能 RUN_COMMAND 直接跑 bash（Python、gcc、git 都在里面），没装给 F-Droid 安装引导；命令只从本机发出，AI 侧也有 shell/
+un_python 走同一个执行器 |
 | 文件直达 | FileJump：打包产物、工作区文件点一下就打开——**装了 MT 管理器优先跳 MT**（in.mt.plus / in.mt.plus.canary），否则走系统文件管理器（FileProvider + ACTION_VIEW），再不行退 ACTION_SEND |
 | 工作区列表 | 开发环境页新增文件卡，最近 12 个文件带大小与时间，点一下即打开 |
 
@@ -65,6 +110,19 @@ AI 机器人主机，并对局域网/公网暴露 OpenAI 兼容接口。
 | 长上下文压缩 | `core/context/ContextPacker.kt`：超出预算时保留最近 60% 的对话，被丢掉的按「首句抽取」压成一段「【早前对话摘要】」插在保留消息之前。**不在本地再跑一遍模型做摘要**（小模型太慢、云端多一次请求又浪费） |
 | Blender 脚本 | 输入 `/blender 立方体 2 球 圆环`，生成可直接运行的 bpy 脚本（含材质调色板、AREA 灯、62°/40° 相机、`BLENDER_EEVEE_NEXT` 并留了回退 `BLENDER_EEVEE` 的 except 分支、1280×720）。在聊天页回「刷新」可重生成 |
 | 开关位置 | 设置页 →「机器人」→「机器人插件」卡片，四项各有独立开关；关掉的插件不会响应，也不会注入提示词 |
+
+## 1.9.1 更新（内置 Python 3.12，不再需要 Termux）
+
+| 项目 | 说明 |
+| --- | --- |
+| 内置 CPython | 用 Chaquopy 16.0.0 把 `libpython3.12.so` 打进 APK 的 `lib/arm64-v8a`（6.6 MB），进程内直接跑 —— 不需要 Termux，也不经过 `execve`，因此绕开 targetSdk≥29 的 noexec 限制 |
+| 自带包 | 构建期 pip 装进 `assets/chaquopy/requirements-common.imy`（996 KB）：`requests`、`beautifulsoup4`（含 urllib3/certifi/idna/charset_normalizer/soupsieve） |
+| 沙箱页 | 新增「运行 Python」卡片：写脚本 → 运行 → 显示 stdout/stderr 与耗时；版本、包列表都在页面上 |
+| Termux | 降级为「可选」：只有要 apt/gcc/node 这类系统级工具时才需要装，页面文案同步改掉 |
+| 包体积 | 45.14 MB → 56.97 MB（+11.8 MB：libpython 6.6 MB + stdlib 5.8 MB + 打包相关） |
+
+为什么以前不行：AGP 8.x 起 `buildPython` 是 `List<String>`、Chaquopy 的 Kotlin DSL 扩展叫 `chaquopy { }`，
+配错时插件会被静默跳过（能编译通过、但 APK 里没有 libpython）。现在这三处都写对了。
 
 ## 1.6.1 更新（时间校准 + QQ 群聊诊断）
 

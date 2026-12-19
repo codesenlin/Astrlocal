@@ -548,6 +548,124 @@ class QQOfficialPlatform(
             false
         }
 
+    /**
+     * 发图片/表情包：QQ 官方要先上传富媒体拿 file_uuid（file_type=1），
+     * 再发 msg_type=7 的富媒体消息。群聊私聊都走同一套，被动回复逻辑与 send() 一致。
+     */
+    override suspend fun sendImage(conversationId: String, bytes: ByteArray, mime: String, caption: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val target = parseTarget(conversationId)
+            if (target == null || bytes.isEmpty()) {
+                updateDetail("发送图片失败：无法解析会话或内容为空")
+                return@withContext false
+            }
+            val (kind, id) = target
+
+            // 1) 上传图片换 file_uuid
+            val token = try {
+                ensureToken()
+            } catch (t: Throwable) {
+                updateDetail("取 token 失败：${t.message ?: t::class.java.simpleName}")
+                return@withContext false
+            }
+            val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            // file_data 有「裸 base64」和「base64:// 前缀」两种流传格式，先试裸的，失败再带前缀重试
+            var fileUuid: String? = null
+            for (prefix in listOf("", "base64://")) {
+                val uploadBody = JSONObject()
+                    .put("file_type", 1)
+                    .put("file_data", prefix + base64)
+                    .put("srv_send_msg", false)
+                val got = runCatching {
+                    val req = Request.Builder()
+                        .url(apiBase + "/v2/$kind/$id/files")
+                        .header("Authorization", "QQBot $token")
+                        .header("X-Union-Appid", appId)
+                        .post(uploadBody.toString().toRequestBody(JSON_MEDIA))
+                        .build()
+                    http.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            trace("图片上传失败 HTTP ${resp.code}（${if (prefix.isEmpty()) "裸 base64" else prefix}）: ${raw.take(120)}")
+                            null
+                        } else {
+                            val o = JSONObject(raw)
+                            o.optString("file_uuid").ifBlank { o.optString("file_info") }.ifBlank { null }
+                        }
+                    }
+                }.getOrNull()
+                fileUuid = got
+                if (!fileUuid.isNullOrBlank()) break
+            }
+            if (fileUuid.isNullOrBlank()) {
+                updateDetail("图片上传失败（图片可能太大，或机器人没有发图权限）")
+                return@withContext false
+            }
+
+            // 2) 发富媒体消息：第 1 轮被动回复，额度用完/失败转主动消息
+            var round = 0
+            while (round < 3) {
+                round++
+                val fresh = try {
+                    ensureToken()
+                } catch (t: Throwable) {
+                    updateDetail("取 token 失败：${t.message ?: t::class.java.simpleName}")
+                    return@withContext false
+                }
+                val ref = passive[conversationId]
+                val passiveFresh = ref != null && System.currentTimeMillis() - ref.at < 4 * 60_000L
+                val usePassive = round == 1 && passiveFresh && ref!!.msgId.isNotBlank()
+                val body = JSONObject().apply {
+                    put("msg_type", 7)
+                    put("content", "")
+                    put("media", JSONObject().put("file_uuid", fileUuid))
+                    if (usePassive) {
+                        put("msg_id", ref!!.msgId)
+                        put("msg_seq", ref.seq.incrementAndGet())
+                    } else {
+                        put("msg_seq", (System.currentTimeMillis() % 100_000L).toInt() + 1)
+                    }
+                }
+                val path = if (kind == "groups") "/v2/groups/$id/messages" else "/v2/users/$id/messages"
+                val req = Request.Builder()
+                    .url(apiBase + path)
+                    .header("Authorization", "QQBot $fresh")
+                    .header("X-Union-Appid", appId)
+                    .post(body.toString().toRequestBody(JSON_MEDIA))
+                    .build()
+                try {
+                    http.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            updateDetail(if (usePassive) "已发送图片（被动回复）" else "已发送图片（主动消息）")
+                            trace("图片发送成功 $kind/${id.take(8)}…")
+                            return@withContext true
+                        }
+                        val raw = resp.body?.string().orEmpty()
+                        val code = runCatching { JSONObject(raw).optInt("code", 0) }.getOrDefault(0)
+                        trace("图片发送失败 HTTP ${resp.code} code=$code $kind/${id.take(8)}…")
+                        when {
+                            resp.code == 401 || resp.code == 403 -> {
+                                invalidateToken()
+                                updateDetail("token 失效，正在重试…")
+                            }
+                            code in setOf(40034128, 304103, 40034005, 40054005) -> {
+                                updateDetail("被动回复额度已用尽，改为主动消息重试…")
+                            }
+                            else -> {
+                                updateDetail("图片发送失败 HTTP ${resp.code}: ${raw.take(160)}")
+                                return@withContext false
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    updateDetail("图片发送异常：${t.message ?: t::class.java.simpleName}")
+                    return@withContext false
+                }
+            }
+            updateDetail("图片发送失败：重试 ${round - 1} 次仍未成功（群里机器人可能没有主动消息权限）")
+            false
+        }
+
     /** 群里不允许发链接：把 http(s) 地址整体换成「（链接）」占位。 */
     private fun stripUrls(text: String): String =
         text.replace(Regex("https?://\\S+"), "（链接）")

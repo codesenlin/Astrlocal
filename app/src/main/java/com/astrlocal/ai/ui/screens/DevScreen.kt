@@ -152,6 +152,193 @@ fun DevScreen(container: AppContainer) {
         }
 
         item {
+            var gradleUrl by rememberSaveable { mutableStateOf(container.settings.value.packGradleUrl) }
+            var jdkUrl by rememberSaveable { mutableStateOf(container.settings.value.packJdkUrl) }
+            var sdkDir by rememberSaveable { mutableStateOf(container.settings.value.packSdkDir) }
+            var toolVersion by remember { mutableStateOf(0) }
+            val hasGradle = remember(toolVersion) { container.packager.hasGradle }
+            val hasJdk = remember(toolVersion) { container.packager.hasJdk }
+            var installText by remember { mutableStateOf("") }
+            var installing by remember { mutableStateOf(false) }
+            var projDir by rememberSaveable { mutableStateOf("apps/MyApp") }
+            var release by remember { mutableStateOf(false) }
+            var building by remember { mutableStateOf(false) }
+            var buildText by remember { mutableStateOf("") }
+
+            GlassCard {
+                SectionHeader("AI 打包", "内置 Gradle · 打 APK")
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill(if (hasGradle) "Gradle 已装" else "Gradle 未装", if (hasGradle) Palette.Green else Palette.TextFaint)
+                    Pill(if (hasJdk) "JDK 已装" else "JDK 未装", if (hasJdk) Palette.Green else Palette.TextFaint)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "把工作区里的 Gradle / Android 项目打成 APK。聊天里开「AI 工具」后，AI 也能自己调 pack 工具（先弹窗确认）。\n" +
+                        "工具链放在 ${container.packager.toolDir.absolutePath}；JDK 默认按设备架构自动下载 Termux 的 bionic openjdk-17（含依赖，约 100 MB）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.TextFaint
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = gradleUrl,
+                    onValueChange = {
+                        gradleUrl = it
+                        container.settings.update { s -> s.copy(packGradleUrl = it) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Gradle 下载地址", color = Palette.TextFaint) },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = jdkUrl,
+                    onValueChange = {
+                        jdkUrl = it
+                        container.settings.update { s -> s.copy(packJdkUrl = it) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("JDK 下载地址（留空自动：Termux openjdk-17，按架构选）", color = Palette.TextFaint) },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton(
+                        text = if (installing) "下载中…" else "下载 Gradle",
+                        enabled = !installing,
+                        onClick = {
+                            installing = true
+                            installText = "正在下载 Gradle…"
+                            scope.launch {
+                                val r = runCatching {
+                                    container.packager.installGradle(gradleUrl) { p, d, t ->
+                                        scope.launch {
+                                            installText = "Gradle：${if (p >= 0) "$p%" else "${d / 1024} KB"}${if (t > 0) " / ${t / 1024} KB" else ""}"
+                                        }
+                                    }
+                                }
+                                installText = r.fold(
+                                    onSuccess = { "Gradle 装好了" },
+                                    onFailure = { "Gradle 安装失败：${it.message}" }
+                                )
+                                installing = false
+                                toolVersion++
+                            }
+                        }
+                    )
+                    GhostButton(
+                        text = "下载 JDK",
+                        enabled = !installing,
+                        onClick = {
+                            installing = true
+                            installText = "正在下载 JDK…"
+                            scope.launch {
+                                val r = runCatching {
+                                    container.packager.installJdk(jdkUrl) { p, d, t ->
+                                        scope.launch {
+                                            installText = "JDK：${if (p >= 0) "$p%" else "${d / 1024} KB"}${if (t > 0) " / ${t / 1024} KB" else ""}"
+                                        }
+                                    }
+                                }
+                                installText = r.fold(
+                                    onSuccess = { "JDK 装好了" },
+                                    onFailure = { "JDK 安装失败：${it.message}" }
+                                )
+                                installing = false
+                                toolVersion++
+                            }
+                        }
+                    )
+                }
+                if (installText.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(installText, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = sdkDir,
+                    onValueChange = {
+                        sdkDir = it
+                        container.settings.update { s -> s.copy(packSdkDir = it) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Android SDK 路径（可选，真机打 Android 项目必须）", color = Palette.TextFaint) },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = projDir,
+                    onValueChange = { projDir = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("项目目录（工作区相对路径）", color = Palette.TextFaint) },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(
+                        checked = release,
+                        onCheckedChange = { release = it }
+                    )
+                    Text("release 构建", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
+                }
+                Spacer(Modifier.height(6.dp))
+                PrimaryButton(
+                    text = if (building) "打包中…" else "开始打包",
+                    icon = Icons.Rounded.PlayArrow,
+                    enabled = !building && !installing,
+                    onClick = {
+                        building = true
+                        buildText = "正在打包…"
+                        scope.launch {
+                            val dir = File(ws.fallbackPath, projDir.trim().ifBlank { "." })
+                            val tail = StringBuilder()
+                            val result = runCatching {
+                                container.packager.build(dir, release, sdkDir) { line ->
+                                    tail.append(line).append('\n')
+                                    if (tail.length > 8000) tail.delete(0, tail.length - 6000)
+                                    scope.launch { buildText = "正在打包…\n" + tail.toString().takeLast(1200) }
+                                }
+                            }
+                            buildText = result.fold(
+                                onSuccess = { r ->
+                                    buildString {
+                                        append(if (r.ok) "打包成功" else "打包失败（退出码 ${r.exitCode}）")
+                                        r.apk?.let { append("\nAPK：").append(it.absolutePath).append("（").append(it.length() / 1024).append(" KB）") }
+                                        append("\n\n").append(r.log.takeLast(3000))
+                                    }
+                                },
+                                onFailure = { "打包出错：${it.message}" }
+                            )
+                            building = false
+                        }
+                    }
+                )
+                if (buildText.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        buildText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = Mono,
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp
+                        ),
+                        color = Palette.TextDim,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp)
+                            .verticalScroll(rememberScrollState())
+                            .clip(RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    )
+                }
+            }
+        }
+
+        item {
             GlassCard {
                 SectionHeader("脚本", "sh")
                 Spacer(Modifier.height(8.dp))

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Hub
@@ -92,6 +93,7 @@ import com.astrlocal.ai.ui.screens.PlatformsScreen
 import com.astrlocal.ai.ui.screens.PluginsScreen
 import com.astrlocal.ai.ui.screens.SandboxScreen
 import com.astrlocal.ai.ui.screens.SettingsScreen
+import com.astrlocal.ai.ui.screens.StickerScreen
 import com.astrlocal.ai.ui.screens.SubAgentScreen
 import com.astrlocal.ai.ui.theme.AccentGradient
 import com.astrlocal.ai.ui.theme.AccentGradientSoft
@@ -110,8 +112,9 @@ enum class Screen(val title: String, val icon: ImageVector, val group: String) {
     Knowledge("知识库", Icons.Rounded.MenuBook, "机器人"),
     Cron("定时任务", Icons.Rounded.Schedule, "机器人"),
     SubAgent("子代理", Icons.Rounded.Hub, "机器人"),
-    Dev("开发环境", Icons.Rounded.Code, "机器人"),
-    Sandbox("沙箱", Icons.Rounded.Terminal, "机器人")
+    Stickers("表情包", Icons.Rounded.EmojiEmotions, "机器人"),
+    Dev("开发环境", Icons.Rounded.Code, "开发"),
+    Sandbox("Linux 沙箱", Icons.Rounded.Terminal, "开发")
 }
 
 @Composable
@@ -201,8 +204,9 @@ fun AppRoot(container: AppContainer) {
                     Screen.Knowledge -> KnowledgeScreen(container)
                     Screen.Cron -> CronScreen(container)
                     Screen.SubAgent -> SubAgentScreen(container)
+                    Screen.Stickers -> StickerScreen(container)
                     Screen.Dev -> DevScreen(container)
-            Screen.Sandbox -> SandboxScreen(container)
+                    Screen.Sandbox -> SandboxScreen(container) { screen = Screen.Chat }
                 }
             }
         }
@@ -274,8 +278,9 @@ private fun TopBar(screen: Screen, engineLoaded: Boolean, onMenu: () -> Unit) {
                     Screen.Knowledge -> "本地文档检索，回答有据可依"
                     Screen.Cron -> "到点主动发消息"
                     Screen.SubAgent -> "专职角色，随时 /ask"
+                    Screen.Stickers -> "给机器人收藏表情包，AI 会按名字用它们"
                     Screen.Dev -> "真跑 shell、打包工程"
-                    Screen.Sandbox -> "外挂 Termux，Python/gcc 都能用"
+                    Screen.Sandbox -> "内置 Alpine，uname / apk / gcc 都能跑"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = Palette.TextFaint

@@ -168,7 +168,7 @@ fun PlatformsScreen(container: AppContainer) {
     val modelChoices = buildList {
         if (engineLoaded) add("local" to "本机模型")
         remotes.forEach { ep ->
-            add("remote:${ep.id}" to (if (ep.isLan) "局域网 · ${ep.display}" else "云端 · ${ep.display}"))
+            add("remote:${ep.id}" to (if (ep.isLan) "局域网 · ${ep.label}" else "云端 · ${ep.label}"))
         }
     }
 

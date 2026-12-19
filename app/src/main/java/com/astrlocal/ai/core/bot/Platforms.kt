@@ -11,6 +11,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -47,6 +48,12 @@ interface BotPlatform {
             "\n（直接回复「${buttons.first()}」即可）"
         return send(conversationId, text + hint)
     }
+
+    /**
+     * 发送一张图片/表情包（字节来自 StickerStore）。不支持的平台保持 false，
+     * 调用方（BotCore）会退回文字。
+     */
+    suspend fun sendImage(conversationId: String, bytes: ByteArray, mime: String, caption: String = ""): Boolean = false
 
     /**
      * 把附件引用换成字节。默认只认 http(s) 直链；需要鉴权换地址的平台（Telegram）
@@ -274,6 +281,56 @@ class TelegramPlatform(
                 )
             )
         return post("$base/sendMessage", payload.toString())
+    }
+
+    /**
+     * 发图片/表情包：webp 走 sendSticker，gif 走 sendAnimation，其余走 sendPhoto；
+     * 主方法失败（太大、格式不认）时退回 sendDocument，聊天里仍能点开看。
+     */
+    override suspend fun sendImage(conversationId: String, bytes: ByteArray, mime: String, caption: String): Boolean {
+        if (token.isBlank() || bytes.isEmpty()) return false
+        val ext = when {
+            mime.contains("webp") -> "webp"
+            mime.contains("gif") -> "gif"
+            mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
+            else -> "png"
+        }
+        val mediaType = when (ext) {
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "jpg" -> "image/jpeg"
+            else -> "image/png"
+        }.toMediaType()
+        val upload = bytes.toRequestBody(mediaType)
+        val cap = caption.trim().take(1024)
+
+        fun multipart(field: String, filename: String, withCaption: Boolean): MultipartBody {
+            val b = MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("chat_id", conversationId)
+                .addFormDataPart(field, filename, upload)
+            if (withCaption && cap.isNotEmpty()) b.addFormDataPart("caption", cap)
+            return b.build()
+        }
+
+        suspend fun attempt(method: String, field: String, filename: String, withCaption: Boolean): Boolean =
+            runCatching {
+                http.newCall(
+                    Request.Builder().url("$base/$method")
+                        .post(multipart(field, filename, withCaption)).build()
+                ).execute().use { r ->
+                    r.isSuccessful && runCatching {
+                        JSONObject(r.body?.string().orEmpty()).optBoolean("ok", false)
+                    }.getOrDefault(false)
+                }
+            }.getOrDefault(false)
+
+        val primary = when (ext) {
+            "webp" -> attempt("sendSticker", "sticker", "sticker.webp", false)
+            "gif" -> attempt("sendAnimation", "animation", "anim.gif", true)
+            else -> attempt("sendPhoto", "photo", "photo.$ext", true)
+        }
+        if (primary) return true
+        return attempt("sendDocument", "document", "sticker.$ext", true)
     }
 
     private fun post(url: String, body: String): Boolean = runCatching {

@@ -6,12 +6,15 @@ import com.astrlocal.ai.core.agent.Workspace
 import com.astrlocal.ai.core.bot.BotCore
 import com.astrlocal.ai.core.bot.BotService
 import com.astrlocal.ai.core.bot.BotStore
+import com.astrlocal.ai.core.bot.StickerStore
 import com.astrlocal.ai.core.bot.KnowledgeStore
 import com.astrlocal.ai.core.engine.LlamaEngine
+import com.astrlocal.ai.core.pack.Packager
 import com.astrlocal.ai.core.plugin.BotPluginBridge
 import com.astrlocal.ai.core.plugin.CustomPluginStore
 import com.astrlocal.ai.core.plugin.PluginDesigner
 import com.astrlocal.ai.core.plugin.PluginRunner
+import com.astrlocal.ai.core.sandbox.ProotSandbox
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,13 +44,20 @@ class AppContainer(context: Context) {
     // ---- robot: message platforms, personas, plugins, knowledge, cron, sub-agents
     val botStore = BotStore(appContext)
     val knowledge = KnowledgeStore(appContext)
-    val bot = BotCore(appContext, botStore, knowledge, settings, engine, remotes, remote, web) { searchConfig() }
+    val stickers = StickerStore(appContext)
+    val bot = BotCore(appContext, botStore, knowledge, settings, engine, remotes, remote, web, stickers) { searchConfig() }
 
     // ---- 用户自定义插件（/天气 这类命令，可由 AI 生成）
     val pluginStore = CustomPluginStore(appContext)
     val pluginRunner = PluginRunner(this)
     val pluginDesigner = PluginDesigner(this)
     val botPlugins = BotPluginBridge(this)
+
+    // ---- Linux 沙箱：内置 Alpine rootfs + proot（用户态，不装 Termux）
+    val sandbox = ProotSandbox(appContext)
+
+    // ---- 内置 Gradle 打包（移植自 AppPackager）：AI 和「AI 打包」页共用
+    val packager = Packager(appContext)
 
     // ---- agent: 无障碍操控 + 工作区文件
     val workspace = Workspace(appContext)
@@ -219,7 +229,7 @@ class AppContainer(context: Context) {
         scope.launch {
             val ok = remote.probe(ep)
             remotes.setOnline(ep.id, ok)
-            engine.log("切换到云端模型 ${ep.display} · ${if (ok) "在线" else "连不上"}")
+            engine.log("切换到云端模型 ${ep.label} · ${if (ok) "在线" else "连不上"}")
         }
     }
 
@@ -232,8 +242,12 @@ class AppContainer(context: Context) {
 
     /** 批量探活，给模型列表上的「在线」小圆点用。 */
     suspend fun probeRemotes() = withContext(Dispatchers.IO) {
-        remotes.endpoints.value.forEach { ep ->
-            remotes.setOnline(ep.id, remote.probe(ep))
+        // 一个服务商可以挂好几个模型（每个模型一条记录），它们的地址与密钥完全相同，
+        // 探活结论必然一样：按「地址 + 密钥」去重，只真请求一次，再套给同组的所有记录。
+        val groups = remotes.endpoints.value.groupBy { it.baseUrl.trimEnd('/') to it.apiKey }
+        groups.values.forEach { group ->
+            val ok = remote.probe(group.first())
+            group.forEach { remotes.setOnline(it.id, ok) }
         }
     }
 
