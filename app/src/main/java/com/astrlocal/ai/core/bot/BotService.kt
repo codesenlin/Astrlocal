@@ -15,6 +15,14 @@ import android.os.PowerManager
 import com.astrlocal.ai.App
 import com.astrlocal.ai.MainActivity
 import com.astrlocal.ai.R
+import com.astrlocal.ai.core.KeepAlive
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Keeps the bot online while the app is in the background: message platforms use long polling /
@@ -25,6 +33,13 @@ class BotService : Service() {
     companion object {
         private const val CHANNEL = "astr_bot"
         private const val NOTIFICATION_ID = 1001
+
+        /** 服务内看门狗检查周期。 */
+        private const val WATCHDOG_PERIOD_MS = 30_000L
+        /** 平台停在 ERROR 多久算「掉线」。 */
+        private const val ERROR_GRACE_MS = 60_000L
+        /** 任意两次自动重启之间的最小间隔。 */
+        private const val RESTART_MIN_INTERVAL_MS = 120_000L
 
         fun start(context: Context) {
             val intent = Intent(context, BotService::class.java)
@@ -50,6 +65,13 @@ class BotService : Service() {
      */
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+
+    // ---- 服务内看门狗：机器人掉线 / 平台 ERROR 时自动重启（与 KeepAlive 的系统闹钟互补）
+    private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var watchdogJob: Job? = null
+    private val restartGuard = Any()
+    @Volatile private var lastRestartAt = 0L
+    private val errorSince = HashMap<String, Long>()
 
     private fun acquireLocks() {
         runCatching {
@@ -84,6 +106,7 @@ class BotService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        startWatchdog()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -97,14 +120,104 @@ class BotService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         acquireLocks()
+        // 让系统闹钟也盯着：进程被杀后由 KeepAliveReceiver 重新拉起
+        KeepAlive.scheduleWatchdog(this)
         return START_STICKY
     }
 
     override fun onDestroy() {
+        watchdogJob?.cancel()
+        watchdogJob = null
         releaseLocks()
         super.onDestroy()
+        // 注意：这里不再调 bot.stop()。stop() 会把 settings.botEnabled 写成 false，
+        // 系统回收服务后就再也不会自动恢复了。用户主动停止走 AppContainer.stopBot()，
+        // 那里会调 bot.stop() 并把 botEnabled 置 false。
         runCatching {
-            (application as? App)?.container?.bot?.let { if (it.running.value) it.stop() }
+            val container = (application as? App)?.container
+            if (container?.settings?.value?.botEnabled != true) {
+                // 只有用户主动停止（或机器人确实没开）时才取消看门狗闹钟
+                KeepAlive.cancelWatchdog(this)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ watchdog
+
+    private fun startWatchdog() {
+        if (watchdogJob?.isActive == true) return
+        watchdogJob = watchdogScope.launch {
+            while (isActive) {
+                delay(WATCHDOG_PERIOD_MS)
+                runCatching { watchdogTick() }.onFailure { t ->
+                    runCatching {
+                        (application as? App)?.container?.bot?.log("warn", "看门狗异常：${t.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 每 30 秒检查一次：
+     *  - 机器人整体没在跑 → container.startBot()；
+     *  - 已启用平台的 runtime 丢了 → 重启机器人；
+     *  - 平台停在 ERROR 超过 60 秒 → 重启机器人。
+     */
+    private fun watchdogTick() {
+        val container = (application as? App)?.container ?: return
+        if (!container.settings.value.botEnabled) {
+            errorSince.clear()
+            return
+        }
+        val enabled = container.botStore.platforms.value.filter { it.enabled }
+        if (enabled.isEmpty()) {
+            errorSince.clear()
+            return
+        }
+        val bot = container.bot
+        if (!bot.running.value) {
+            autoRestart(bot, "看门狗：机器人未运行，自动重启") { container.startBot() }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val alive = HashSet<String>()
+        for (cfg in enabled) {
+            alive.add(cfg.id)
+            val rt = bot.platformRuntime(cfg.id)
+            if (rt == null) {
+                autoRestart(bot, "看门狗：${cfg.display} 接入未运行，自动重连") { bot.restart() }
+                return
+            }
+            if (rt.state.value.phase == Phase.ERROR) {
+                val since = errorSince.getOrPut(cfg.id) { now }
+                if (now - since >= ERROR_GRACE_MS) {
+                    autoRestart(bot, "看门狗：${cfg.display} 掉线，自动重连") { bot.restart() }
+                    return
+                }
+            } else {
+                errorSince.remove(cfg.id)
+            }
+        }
+        // 已停用/删除的平台不再保留 ERROR 计时
+        errorSince.keys.retainAll(alive)
+    }
+
+    /** 执行一次自动重启；120 秒冷却期内直接跳过。 */
+    private fun autoRestart(bot: BotCore, message: String, action: () -> Unit) {
+        val now = System.currentTimeMillis()
+        synchronized(restartGuard) {
+            if (now - lastRestartAt < RESTART_MIN_INTERVAL_MS) return
+            lastRestartAt = now
+        }
+        errorSince.clear()
+        bot.log("warn", message)
+        runCatching { action() }
+        // restart() 里 stop() 会把 botEnabled 写成 false，若随后 start() 失败开关就残留 false；
+        // 系统再回收进程后看门狗也不会恢复它 —— 这里兜底改回 true。
+        runCatching {
+            val s = (application as? App)?.container?.settings ?: return@runCatching
+            if (!s.value.botEnabled) s.update { it.copy(botEnabled = true) }
         }
     }
 

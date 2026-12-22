@@ -3,6 +3,8 @@ package com.astrlocal.ai.core.bot
 import android.content.Context
 import com.astrlocal.ai.core.Clock
 import com.astrlocal.ai.core.RemoteClient
+import com.astrlocal.ai.core.agent.Automation
+import com.astrlocal.ai.core.gbox.GboxBridge
 import com.astrlocal.ai.core.RemoteEndpoint
 import com.astrlocal.ai.core.RemoteStore
 import com.astrlocal.ai.core.SearchConfig
@@ -361,7 +363,19 @@ class BotCore(
         // 每个机器人可以单独指定模型：一个用 Gemma、一个用 DeepSeek，互不干扰
         val target = activeRemoteFor(cfg)
         val useLocal = localModelAllowed(cfg) && (cfg?.modelRef.isNullOrEmpty() || cfg.modelRef == "local") && target == null
-        if (!useLocal && target == null) {
+        // GBox：平台指定了 gbox:<id>，或未指定（跟随全局）且全局就是 gbox
+        val gboxRef = cfg?.modelRef.orEmpty()
+        val globalModel = settings.value.activeModelId
+        val gboxId: String? = when {
+            gboxRef.startsWith("gbox:") -> gboxRef.removePrefix("gbox:")
+            gboxRef.isEmpty() && globalModel.startsWith("gbox:") -> globalModel.removePrefix("gbox:")
+            else -> null
+        }
+        val gboxApp = gboxId?.let { GboxBridge.byId(it) }
+        if (gboxId != null && gboxApp == null) {
+            return "这个机器人指定的 GBox 应用不存在（$gboxId）。请到「GBox」页确认，或把它的模型改回「跟随全局」。"
+        }
+        if (!useLocal && target == null && gboxId == null) {
             val hint = cfg?.modelRef.orEmpty()
             return if (hint.startsWith("remote:")) {
                 "这个机器人指定的云端模型已经不在列表里了（${hint.removePrefix("remote:")}）。请在「模型」页重新添加，或把它的模型改回「跟随全局」。"
@@ -447,7 +461,22 @@ class BotCore(
         val tuned = tunedSettings(composed)
 
         val raw: String
-        if (target != null && remote != null) {
+        if (gboxApp != null) {
+            // GBox：不调 LLM / 云端，改为用无障碍操作外部应用并读回回答
+            if (!GboxBridge.installed(context, gboxApp.pkg)) {
+                return "GBox 需要先在「GBox」页安装 ${gboxApp.title}，且开启无障碍（手机操控）。"
+            }
+            if (!Automation.ready) {
+                return "GBox 需要先开启无障碍（手机操控），到「GBox」页可以查看状态。"
+            }
+            val got = runCatching { GboxBridge.ask(context, gboxApp.id, spoken + extra) }.getOrNull()
+            val answerText = Think.strip(got.orEmpty()).trim()
+            if (answerText.isBlank()) {
+                return "GBox 没有读到回答：请确认 ${gboxApp.title} 已打开、无障碍已开启，或稍后重试。"
+            }
+            raw = answerText
+            log("info", "GBox ${gboxApp.title} 回复 ${raw.length} 字")
+        } else if (target != null && remote != null) {
             raw = remote.chat(
                 ep = target,
                 systemPrompt = composed,
@@ -621,6 +650,8 @@ class BotCore(
         val cfg = store.platform(msg.platformId)
         val list = remotes?.endpoints?.value.orEmpty()
         val currentRef = cfg?.modelRef.orEmpty()
+        // GBox 外部应用：只列设备上已安装的
+        val gboxApps = GboxBridge.APPS.filter { GboxBridge.installed(context, it.pkg) }
 
         fun providerOf(ep: RemoteEndpoint): String = ep.name.ifBlank { ep.hostLabel }
         fun modelOf(ep: RemoteEndpoint): String = ep.model.ifBlank { "local" }
@@ -648,12 +679,22 @@ class BotCore(
                 .append("  /model local")
             if (currentRef == "local") sb.append("  ← 当前")
             sb.append('\n')
+            gboxApps.forEachIndexed { index, app ->
+                sb.append(list.size + 2 + index).append(". GBox ").append(app.title)
+                    .append("  /model GBox ").append(app.title)
+                if (currentRef == "gbox:${app.id}") sb.append("  ← 当前")
+                sb.append('\n')
+            }
+            if (gboxApps.isEmpty()) {
+                sb.append("（GBox：还没有安装 Gemini / ChatGPT，到「GBox」页下载）\n")
+            }
             sb.append("/model 跟随全局（当前：")
                 .append(if (currentRef.isEmpty()) "跟随全局" else if (currentRef == "local") "本机" else "指定的云端模型")
                 .append("）")
             // 能画按钮的平台（Telegram）直接给可点的切换按钮；其余平台看到上面的文字指令
             pendingButtons[msg.platformId + ":" + msg.conversationId] =
-                list.map { "/model ${providerOf(it)} ${modelOf(it)}" }.take(10)
+                (list.map { "/model ${providerOf(it)} ${modelOf(it)}" } +
+                    gboxApps.map { "/model GBox ${it.title}" }).take(10)
             return sb.toString()
         }
 
@@ -676,12 +717,33 @@ class BotCore(
             if (index == list.size + 1) {
                 return apply("local", "本机 · ${engine.state.value.modelTitle.ifBlank { "未载入" }}")
             }
-            return "序号超出范围：1…${list.size + 1}。发送 /model 查看列表。"
+            val gboxBase = list.size + 2
+            if (index in gboxBase..(gboxBase + gboxApps.size - 1)) {
+                val app = gboxApps[index - gboxBase]
+                return apply("gbox:${app.id}", "GBox · ${app.title}")
+            }
+            return "序号超出范围：1…${gboxBase + gboxApps.size - 1}。发送 /model 查看列表。"
         }
 
         val tokens = lower.split(Regex("\\s+"))
         val provider = tokens.first()
         val modelArg = tokens.drop(1).joinToString(" ")
+        // GBox：/model GBox Gemini 或 /model gbox gemini
+        val gboxMatches = gboxApps.filter { app ->
+            val pOk = provider.equals("gbox", true) ||
+                provider.equals(app.title, true) || provider.equals(app.id, true)
+            val mOk = modelArg.isBlank() ||
+                modelArg.equals(app.id, true) || modelArg.equals(app.title, true)
+            pOk && mOk
+        }
+        if (gboxMatches.size == 1) {
+            val app = gboxMatches.first()
+            return apply("gbox:${app.id}", "GBox · ${app.title}")
+        }
+        if (gboxMatches.size > 1) {
+            return "「$arg」匹配到 ${gboxMatches.size} 个 GBox 应用，请写全：\n" +
+                gboxMatches.joinToString("\n") { "/model GBox ${it.title}" }
+        }
         val matches = list.filter { ep ->
             val pOk = providerOf(ep).equals(provider, true) ||
                 ep.hostLabel.equals(provider, true) || ep.id.equals(provider, true)

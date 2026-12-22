@@ -100,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.astrlocal.ai.core.AppContainer
+import com.astrlocal.ai.core.gbox.GboxBridge
 import com.astrlocal.ai.core.ChatMessage
 import com.astrlocal.ai.core.InstalledModel
 import com.astrlocal.ai.core.RemoteEndpoint
@@ -137,7 +138,7 @@ fun ChatScreen(
     val remotes by container.remotes.endpoints.collectAsState()
 
     val remote = container.activeRemote
-    val ready = engine.loaded || remote != null
+    val ready = engine.loaded || remote != null || container.activeGbox != null
 
     val session = remember(sessions, activeId) { sessions.firstOrNull { it.id == activeId } }
 
@@ -818,6 +819,7 @@ private fun ModelPickerDialog(
     onManage: () -> Unit
 ) {
     LaunchedEffect(Unit) { container.probeRemotes() }
+    val gboxEnabled by container.gbox.enabled.collectAsState()
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -857,6 +859,24 @@ private fun ModelPickerDialog(
                         selected = current,
                         online = null
                     ) { if (!current) onPickLocal(m) }
+                }
+
+                val gboxApps = GboxBridge.APPS.filter { it.id in gboxEnabled }
+                if (gboxApps.isNotEmpty()) {
+                    item { GroupLabel("GBox 外部 AI 应用") }
+                    items(gboxApps, key = { "gbox_${it.id}" }) { app ->
+                        PickerRow(
+                            title = "GBox ${app.title}",
+                            subtitle = "用无障碍操作外部应用（不是反代）",
+                            badge = "GBox",
+                            badgeColor = Palette.Violet,
+                            selected = container.settings.value.activeModelId == "gbox:${app.id}",
+                            online = null
+                        ) {
+                            container.settings.update { it.copy(activeModelId = "gbox:${app.id}") }
+                            onDismiss()
+                        }
+                    }
                 }
 
                 item { GroupLabel("云端 / 局域网模型") }

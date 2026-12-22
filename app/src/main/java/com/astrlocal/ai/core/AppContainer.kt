@@ -9,6 +9,9 @@ import com.astrlocal.ai.core.bot.BotStore
 import com.astrlocal.ai.core.bot.StickerStore
 import com.astrlocal.ai.core.bot.KnowledgeStore
 import com.astrlocal.ai.core.engine.LlamaEngine
+import com.astrlocal.ai.core.gbox.GboxApp
+import com.astrlocal.ai.core.gbox.GboxBridge
+import com.astrlocal.ai.core.gbox.GboxStore
 import com.astrlocal.ai.core.pack.Packager
 import com.astrlocal.ai.core.plugin.BotPluginBridge
 import com.astrlocal.ai.core.plugin.CustomPluginStore
@@ -30,6 +33,8 @@ class AppContainer(context: Context) {
     val device = DeviceProfile.read(appContext)
     val models = ModelManager(appContext)
     val chat = ChatStore(appContext)
+    /** GBox：用无障碍把消息转给外部 AI 应用（Gemini / ChatGPT） */
+    val gbox = GboxStore(appContext)
     val engine = LlamaEngine()
     val chats = ChatController(this)
     val tunnel = TunnelManager(appContext, settings)
@@ -144,8 +149,8 @@ class AppContainer(context: Context) {
 
     fun autoLoad() {
         val id = settings.value.activeModelId
-        // 云端/局域网模型不需要本地载入
-        if (id.isBlank() || id.startsWith("remote:")) return
+        // 云端/局域网模型、GBox 外部应用都不需要本地载入
+        if (id.isBlank() || id.startsWith("remote:") || id.startsWith("gbox:")) return
         scope.launch {
             // 先按已安装列表找（文件名不一定是 "<id>.gguf"，用户可能改过名）；
             // 找不到再退回目录扫描，最后才试默认命名，避免一个硬编码后缀把整个自启流程卡死。
@@ -204,12 +209,24 @@ class AppContainer(context: Context) {
 
     val usingRemote: Boolean get() = activeRemote != null
 
+    /** 当前选中的是否是 GBox 外部应用（activeModelId 形如 "gbox:<appId>"）。 */
+    val activeGbox: String?
+        get() = settings.value.activeModelId
+            .takeIf { it.startsWith("gbox:") }
+            ?.removePrefix("gbox:")
+            ?.takeIf { it.isNotBlank() }
+
+    /** 当前 GBox 应用；id 不认识时为 null。 */
+    val activeGboxApp: GboxApp?
+        get() = activeGbox?.let { GboxBridge.byId(it) }
+
     /**
      * 当前生效模型的名字，给「模型名里带 deepseek 就切鲸鲸」这类判断用。
      * 本地取 engine 的标题（含量化档），云端把端点名、model、host 都拼上 —— 用户可能在
      * 任何一处写了 deepseek，全都认。
      */
     fun currentModelName(): String {
+        activeGboxApp?.let { return "GBox ${it.title}" }
         activeRemote?.let { ep ->
             val parts = listOf(ep.name, ep.model, ep.baseUrl).filter { it.isNotBlank() }
             if (parts.isNotEmpty()) return parts.joinToString(" ")

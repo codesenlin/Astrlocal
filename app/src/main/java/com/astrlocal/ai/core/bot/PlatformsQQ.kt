@@ -174,7 +174,12 @@ class QQOfficialPlatform(
         }
     }
 
-    /** 关闭当前连接并在 3 秒后重连；连续失败过多则置 ERROR。 */
+    /**
+     * 关闭当前连接并稍后重连。
+     *
+     * 旧实现连续失败 6 次就 running=false 永久停在 ERROR，只能靠用户手动重启；
+     * 现在改成指数退避一直重试（1s → 2s → 4s … 上限 60s），状态里写「重连中」。
+     */
     private fun requestReconnect(reason: String, retryAuth: Boolean) {
         if (!running || suppressClose) return
         suppressClose = true
@@ -185,15 +190,18 @@ class QQOfficialPlatform(
         if (retryAuth) invalidateToken()
 
         failCount++
-        if (failCount >= MAX_FAILS) {
-            running = false // 放弃重连，允许之后重新 start()
-            _state.value = PlatformState(Phase.ERROR, "连续失败 $failCount 次：$reason")
-            return
-        }
-        _state.value = PlatformState(Phase.STARTING, "3 秒后重连（$reason）")
+        // 1s, 2s, 4s, 8s, 16s, 32s, 60s…（指数退避，封顶 60 秒）
+        val backoffMs = minOf(60_000L, 1_000L shl (failCount - 1).coerceIn(0, 6))
+        val secs = backoffMs / 1000
+        _state.value = PlatformState(
+            Phase.STARTING,
+            "重连中（${secs}s，第 $failCount 次失败）：$reason"
+        )
+        trace("重连中（${secs}s）：$reason")
         val s = scopeRef ?: return
-        s.launch(Dispatchers.IO) {
-            delay(3_000)
+        // 挂到 connectJob 上：stop() 时能一起取消，不留孤儿重连协程
+        connectJob = s.launch(Dispatchers.IO) {
+            delay(backoffMs)
             suppressClose = false
             if (running) openConnection()
         }
@@ -915,7 +923,6 @@ class QQOfficialPlatform(
             "https://api.bot.qq.com/app/getAppAccessToken"
         )
         const val INTENTS = 33554432 // 群与 C2C 消息事件
-        const val MAX_FAILS = 6
         const val OP_DISPATCH = 0
         const val OP_HEARTBEAT = 1
         const val OP_IDENTIFY = 2

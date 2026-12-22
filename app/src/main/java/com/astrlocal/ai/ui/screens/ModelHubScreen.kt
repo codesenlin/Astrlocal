@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.astrlocal.ai.core.AppContainer
+import com.astrlocal.ai.core.gbox.GboxBridge
 import com.astrlocal.ai.core.DlState
 import com.astrlocal.ai.core.Fit
 import com.astrlocal.ai.core.InstalledModel
@@ -480,6 +481,49 @@ fun ModelHubScreen(container: AppContainer, onGoChat: () -> Unit) {
             }
             Spacer(Modifier.height(18.dp))
         }
+
+        item {
+            SectionHeader("GBox 外部 AI 应用（实验）", "用无障碍把消息转给 Gemini / ChatGPT 等外部 AI 应用")
+            Spacer(Modifier.height(10.dp))
+        }
+
+        items(GboxBridge.APPS, key = { "gbox_${it.id}" }) { app ->
+            val isInstalled = GboxBridge.installed(container.appContext, app.pkg)
+            val enabled = app.id in container.gbox.enabled.value
+            val active = settings.activeModelId == "gbox:${app.id}"
+            GlassCard(
+                Modifier.fillMaxWidth(),
+                onClick = if (isInstalled && enabled) {
+                    { container.settings.update { it.copy(activeModelId = "gbox:${app.id}") } }
+                } else null
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                app.title,
+                                color = Palette.Text,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Pill("GBox", Palette.Violet, filled = true)
+                        }
+                        Text(
+                            when {
+                                !isInstalled -> "未安装 · 到「GBox」页下载"
+                                !enabled -> "未加入模型列表 · 到「GBox」页打开「加入模型列表」"
+                                active -> "使用中"
+                                else -> "点击选中，用无障碍操作外部应用"
+                            },
+                            color = Palette.TextFaint,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (active) Pill("使用中", Palette.Green, filled = true)
+                }
+            }
+        }
+        item { Spacer(Modifier.height(18.dp)) }
 
         item {
             SectionHeader("模型库", "来自 ModelScope · 点击下载，支持断点续传")

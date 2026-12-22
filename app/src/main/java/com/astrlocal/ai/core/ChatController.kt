@@ -1,6 +1,8 @@
 package com.astrlocal.ai.core
 
+import com.astrlocal.ai.core.agent.Automation
 import com.astrlocal.ai.core.context.ContextPacker
+import com.astrlocal.ai.core.gbox.GboxBridge
 import com.astrlocal.ai.core.plugin.BlenderScript
 import com.astrlocal.ai.core.plugin.CustomPlugin
 import com.astrlocal.ai.core.plugin.Effort
@@ -68,6 +70,42 @@ class ChatController(private val container: AppContainer) {
         val hit = container.pluginStore.match(body)
         if (hit != null) {
             runPlugin(hit.first, hit.second)
+            return
+        }
+
+        // GBox：用无障碍把消息送进外部 AI 应用（Gemini / ChatGPT），再读回回答
+        val gboxId = container.activeGbox
+        if (gboxId != null) {
+            val app = GboxBridge.byId(gboxId)
+            if (app == null || !GboxBridge.installed(container.appContext, app.pkg) || !Automation.ready) {
+                _error.value = "GBox 需要先在「GBox」页安装并打开对应 AI 应用，且开启无障碍（手机操控）"
+                return
+            }
+            _sending.value = true
+            _streaming.value = ""
+            _error.value = null
+            _note.value = "正在 GBox 中操作外部 AI 应用…"
+            job = scope.launch {
+                try {
+                    val store = container.chat
+                    val session = store.active() ?: store.newSession()
+                    store.append(session.id, ChatMessage(role = "user", content = body))
+                    val reply = runCatching {
+                        GboxBridge.ask(container.appContext, gboxId, body)
+                    }.getOrNull()
+                    val content = reply?.trim().orEmpty().ifBlank {
+                        "GBox 没有读到回答：请确认应用已打开、无障碍已开启，或稍后重试。"
+                    }
+                    store.append(session.id, ChatMessage(role = "assistant", content = content))
+                } catch (e: Exception) {
+                    _error.value = "GBox 调用失败：${e.message ?: "未知错误"}"
+                } finally {
+                    _sending.value = false
+                    _streaming.value = ""
+                    _note.value = ""
+                    job = null
+                }
+            }
             return
         }
 
