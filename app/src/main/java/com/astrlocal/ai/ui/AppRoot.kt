@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
@@ -95,6 +96,7 @@ import com.astrlocal.ai.ui.screens.PluginsScreen
 import com.astrlocal.ai.ui.screens.SandboxScreen
 import com.astrlocal.ai.ui.screens.SettingsScreen
 import com.astrlocal.ai.ui.screens.GboxScreen
+import com.astrlocal.ai.ui.screens.DevOptionsScreen
 import com.astrlocal.ai.ui.screens.StickerScreen
 import com.astrlocal.ai.ui.screens.SubAgentScreen
 import com.astrlocal.ai.ui.theme.AccentGradient
@@ -116,6 +118,7 @@ enum class Screen(val title: String, val icon: ImageVector, val group: String) {
     SubAgent("子代理", Icons.Rounded.Hub, "机器人"),
     Stickers("表情包", Icons.Rounded.EmojiEmotions, "机器人"),
     Gbox("GBox", Icons.Rounded.Apps, "机器人"),
+    Developers("开发者模式", Icons.Rounded.BugReport, "开发"),
     Dev("开发环境", Icons.Rounded.Code, "开发"),
     Sandbox("Linux 沙箱", Icons.Rounded.Terminal, "开发")
 }
@@ -209,6 +212,7 @@ fun AppRoot(container: AppContainer) {
                     Screen.SubAgent -> SubAgentScreen(container)
                     Screen.Stickers -> StickerScreen(container)
                     Screen.Gbox -> GboxScreen(container)
+                    Screen.Developers -> DevOptionsScreen(container)
                     Screen.Dev -> DevScreen(container)
                     Screen.Sandbox -> SandboxScreen(container) { screen = Screen.Chat }
                 }
@@ -284,6 +288,7 @@ private fun TopBar(screen: Screen, engineLoaded: Boolean, onMenu: () -> Unit) {
                     Screen.SubAgent -> "专职角色，随时 /ask"
                     Screen.Stickers -> "给机器人收藏表情包，AI 会按名字用它们"
                     Screen.Gbox -> "用无障碍把消息转给 Gemini / ChatGPT 等外部 AI 应用"
+                    Screen.Developers -> "实验功能（确认后再移到侧边栏）"
                     Screen.Dev -> "真跑 shell、打包工程"
                     Screen.Sandbox -> "内置 Alpine，uname / apk / gcc 都能跑"
                 },
@@ -329,7 +334,13 @@ private fun SidePanel(
 
     BoxWithConstraints(Modifier.fillMaxHeight()) {
         val panelWidth = if (maxWidth < 400.dp) maxWidth * 0.94f else 320.dp
-        val groups = Screen.entries.groupBy { it.group }
+        val groups = Screen.entries.filter { s ->
+            when (s) {
+                Screen.Gbox -> settings.gboxExperimental
+                Screen.Developers -> settings.devUnlocked
+                else -> true
+            }
+        }.groupBy { it.group }
 
         LazyColumn(
             Modifier

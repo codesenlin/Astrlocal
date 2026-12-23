@@ -79,7 +79,11 @@ data class Settings(
     val qqAdminKick: Boolean = false,
     val qqAdminMute: Boolean = false,
     val qqAdminRecall: Boolean = false,
-    val qqAdminBlacklist: Boolean = false
+    val qqAdminBlacklist: Boolean = false,
+
+    // 隐藏的开发者模式（设置页连点版本号 8 次 + 密码解锁）；实验功能默认不显示在侧边栏
+    val devUnlocked: Boolean = false,
+    val gboxExperimental: Boolean = false
 )
 
 class SettingsStore(context: Context) {
@@ -171,7 +175,9 @@ class SettingsStore(context: Context) {
             qqAdminKick = sp.getBoolean("qqAdminKick", d.qqAdminKick),
             qqAdminMute = sp.getBoolean("qqAdminMute", d.qqAdminMute),
             qqAdminRecall = sp.getBoolean("qqAdminRecall", d.qqAdminRecall),
-            qqAdminBlacklist = sp.getBoolean("qqAdminBlacklist", d.qqAdminBlacklist)
+            qqAdminBlacklist = sp.getBoolean("qqAdminBlacklist", d.qqAdminBlacklist),
+            devUnlocked = sp.getBoolean("devUnlocked", d.devUnlocked),
+            gboxExperimental = sp.getBoolean("gboxExperimental", d.gboxExperimental)
         )
     }
 
@@ -224,6 +230,8 @@ class SettingsStore(context: Context) {
             .putBoolean("qqAdminMute", s.qqAdminMute)
             .putBoolean("qqAdminRecall", s.qqAdminRecall)
             .putBoolean("qqAdminBlacklist", s.qqAdminBlacklist)
+            .putBoolean("devUnlocked", s.devUnlocked)
+            .putBoolean("gboxExperimental", s.gboxExperimental)
             .apply()
     }
 }

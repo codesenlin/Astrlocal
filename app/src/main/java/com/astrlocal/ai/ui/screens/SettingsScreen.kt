@@ -1,5 +1,6 @@
 package com.astrlocal.ai.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,9 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -42,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +71,13 @@ fun SettingsScreen(container: AppContainer) {
     var prompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
 
     fun set(transform: (Settings) -> Settings) = container.settings.update(transform)
+
+    // 隐藏入口：连点版本号 8 次 → 弹出密码框 → 输入 admin 解锁开发者模式
+    var devTaps by remember { mutableStateOf(0) }
+    var devDialog by remember { mutableStateOf(false) }
+    var devPwd by remember { mutableStateOf("") }
+    var devErr by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
 
     LazyColumn(
         Modifier.fillMaxWidth(),
@@ -484,7 +495,30 @@ fun SettingsScreen(container: AppContainer) {
 
         item {
             GlassCard(Modifier.fillMaxWidth()) {
-                InfoLine("应用", "AstrLocal 1.0")
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        if (settings.devUnlocked) {
+                            Toast.makeText(ctx, "开发者模式已解锁", Toast.LENGTH_SHORT).show()
+                        } else {
+                            devTaps += 1
+                            if (devTaps >= 8) {
+                                devTaps = 0
+                                devPwd = ""
+                                devErr = false
+                                devDialog = true
+                            }
+                        }
+                    }.padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("应用", style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
+                    Text(
+                        "AstrLocal 1.0",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Palette.TextDim,
+                        modifier = Modifier.padding(start = 12.dp)
+                    )
+                }
                 InfoLine("内核", com.astrlocal.ai.core.engine.LlamaEngine.version)
                 InfoLine("设备", container.device.deviceName)
                 InfoLine("模型目录", container.models.modelsDir.absolutePath)
@@ -502,6 +536,50 @@ fun SettingsScreen(container: AppContainer) {
         item {
             AboutSection()
         }
+    }
+
+    if (devDialog) {
+        AlertDialog(
+            onDismissRequest = { devDialog = false },
+            title = { Text("开发者模式", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column {
+                    Text(
+                        "请输入密码",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Palette.TextFaint
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = devPwd,
+                        onValueChange = { devPwd = it; devErr = false },
+                        singleLine = true,
+                        isError = devErr,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("密码") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (devErr) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("密码错误", style = MaterialTheme.typography.labelMedium, color = Palette.Amber)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (devPwd.trim() == "admin") {
+                        container.settings.update { it.copy(devUnlocked = true) }
+                        devDialog = false
+                        Toast.makeText(ctx, "开发者模式已解锁", Toast.LENGTH_SHORT).show()
+                    } else {
+                        devErr = true
+                    }
+                }) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { devDialog = false }) { Text("取消") }
+            }
+        )
     }
 }
 
