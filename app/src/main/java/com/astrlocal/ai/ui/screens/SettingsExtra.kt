@@ -1,10 +1,13 @@
 package com.astrlocal.ai.ui.screens
 
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +31,8 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,17 +41,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astrlocal.ai.core.Accents
 import com.astrlocal.ai.core.AppContainer
+import com.astrlocal.ai.core.Backgrounds
 import com.astrlocal.ai.core.KeepAlive
 import com.astrlocal.ai.core.agent.Automation
 import com.astrlocal.ai.ui.components.AuthorCard
@@ -56,7 +66,10 @@ import com.astrlocal.ai.ui.components.GlassCard
 import com.astrlocal.ai.ui.components.Pill
 import com.astrlocal.ai.ui.components.SectionHeader
 import com.astrlocal.ai.ui.theme.Palette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /* ------------------------------------------------------------------ 外观 */
 
@@ -147,6 +160,106 @@ private fun ModeChip(selected: Boolean, onClick: () -> Unit, content: @Composabl
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) { content() }
+}
+
+/* ------------------------------------------------------------------ 背景 */
+
+@Composable
+fun BackgroundCard(container: AppContainer) {
+    val settings by container.settings.state.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { Backgrounds.save(context, uri) }
+                if (ok) {
+                    container.settings.update { it.copy(bgImage = true) }
+                    Toast.makeText(context, "背景已更换", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "这张图读不出来，换一张试试", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val preview by produceState<android.graphics.Bitmap?>(null, settings.bgImage) {
+        value = if (settings.bgImage && Backgrounds.exists(context)) {
+            withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeFile(Backgrounds.file(context).absolutePath) }.getOrNull()
+            }
+        } else null
+    }
+
+    SectionHeader("背景", "用自己的图片做整个应用的壁纸")
+    Spacer(Modifier.height(10.dp))
+    GlassCard(Modifier.fillMaxWidth()) {
+        val bmp = preview
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "背景预览",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(150.dp)
+                    .clip(RoundedCornerShape(14.dp)),
+                contentScale = ContentScale.Crop
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("压暗程度", style = MaterialTheme.typography.bodyMedium, color = Palette.Text)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${(settings.bgDim * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Palette.TextFaint
+                )
+            }
+            Slider(
+                value = settings.bgDim,
+                onValueChange = { v -> container.settings.update { it.copy(bgDim = v) } },
+                valueRange = 0f..0.8f,
+                colors = SliderDefaults.colors(
+                    thumbColor = Palette.Violet,
+                    activeTrackColor = Palette.Violet,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.1f)
+                )
+            )
+        } else {
+            Text(
+                "现在用的是默认光斑背景。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.TextDim
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GhostButton("从相册选择") { picker.launch("image/*") }
+            if (settings.bgImage) {
+                GhostButton("清除背景") {
+                    Backgrounds.clear(context)
+                    container.settings.update { it.copy(bgImage = false) }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "想用 N0VA 人工桌面（n0va.mihoyo.com）里的壁纸：在那边下好图或截好图，" +
+                "回到这里点「从相册选择」就能设成背景。官方 App 的壁纸没有公开下载接口，没法直接打包进来。",
+            style = MaterialTheme.typography.labelMedium,
+            color = Palette.TextFaint
+        )
+        Spacer(Modifier.height(8.dp))
+        GhostButton("打开 N0VA 官网") {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://n0va.mihoyo.com")))
+            }.onFailure {
+                Toast.makeText(context, "没有可用的浏览器", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
 }
 
 /* ------------------------------------------------------------------ AI 操控 */

@@ -1,5 +1,6 @@
 package com.astrlocal.ai.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -7,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +36,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,19 +44,39 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astrlocal.ai.core.Backgrounds
 import com.astrlocal.ai.core.Fit
 import com.astrlocal.ai.ui.theme.AccentGradient
 import com.astrlocal.ai.ui.theme.CardGradient
 import com.astrlocal.ai.ui.theme.Palette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
-fun AuroraBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+fun AuroraBackground(
+    modifier: Modifier = Modifier,
+    background: Boolean = false,
+    dim: Float = 0.35f,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val context = LocalContext.current
+    // 用户背景图：只有设置里开了背景且文件还在时才加载；失败就退回原来的光斑背景
+    val bitmap by produceState<android.graphics.Bitmap?>(null, background) {
+        value = if (background && Backgrounds.exists(context)) {
+            withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeFile(Backgrounds.file(context).absolutePath) }.getOrNull()
+            }
+        } else null
+    }
     // 背景里缓慢漂移的光斑：不用图片，纯 Canvas 画，换配色时自动跟着变
     val drift = rememberInfiniteTransition(label = "aurora")
     val phase by drift.animateFloat(
@@ -74,7 +97,20 @@ fun AuroraBackground(modifier: Modifier = Modifier, content: @Composable BoxScop
                 )
             )
     ) {
-        Canvas(Modifier.fillMaxSize()) {
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = dim.coerceIn(0f, 0.85f)))
+            )
+        } else Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
 

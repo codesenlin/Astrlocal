@@ -87,6 +87,9 @@ fun SettingsScreen(container: AppContainer) {
             AppearanceCard(container)
         }
         item {
+            BackgroundCard(container)
+        }
+        item {
             GlassCard(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("上下文长度", style = MaterialTheme.typography.titleMedium, color = Palette.Text)

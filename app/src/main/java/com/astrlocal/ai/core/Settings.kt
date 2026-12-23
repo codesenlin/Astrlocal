@@ -53,6 +53,10 @@ data class Settings(
     val themeAccent: String = "violet",
     val themeDark: Boolean = true,
 
+    // 应用背景（图片存 filesDir/background.jpg；bgImage 只是开关，bgDim 是压暗程度 0~0.8）
+    val bgImage: Boolean = false,
+    val bgDim: Float = 0.35f,
+
     // 思考模式（关掉时给支持 /no_think 的模型加指令）
     val thinkingEnabled: Boolean = true,
 
@@ -150,6 +154,8 @@ class SettingsStore(context: Context) {
             monoFont = sp.getBoolean("monoFont", d.monoFont),
             themeAccent = sp.getString("themeAccent", d.themeAccent) ?: d.themeAccent,
             themeDark = sp.getBoolean("themeDark", d.themeDark),
+            bgImage = sp.getBoolean("bgImage", d.bgImage),
+            bgDim = sp.getFloat("bgDim", d.bgDim),
             effortLevel = sp.getInt("effortLevel", d.effortLevel),
             whaleEnabled = sp.getBoolean("whaleEnabled", d.whaleEnabled),
             whaleCloudOnly = sp.getBoolean("whaleCloudOnly", d.whaleCloudOnly),
@@ -208,6 +214,8 @@ class SettingsStore(context: Context) {
             .putBoolean("monoFont", s.monoFont)
             .putString("themeAccent", s.themeAccent)
             .putBoolean("themeDark", s.themeDark)
+            .putBoolean("bgImage", s.bgImage)
+            .putFloat("bgDim", s.bgDim)
             .putInt("effortLevel", s.effortLevel)
             .putBoolean("whaleEnabled", s.whaleEnabled)
             .putBoolean("whaleCloudOnly", s.whaleCloudOnly)

@@ -184,7 +184,7 @@ fun AppRoot(container: AppContainer) {
         if (drawerOpen) drawerOpen = false else screen = Screen.Chat
     }
 
-    AuroraBackground {
+    AuroraBackground(background = settings.bgImage, dim = settings.bgDim) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             TopBar(screen = screen, engineLoaded = engine.loaded, onMenu = { drawerOpen = true })
             GradientLine(

@@ -6,11 +6,17 @@
 AI 机器人主机，并对局域网/公网暴露 OpenAI 兼容接口。
 
 - 包名：`com.astrlocal.ai`
-- 版本：1.10.1（versionCode 22）
+- 版本：1.10.2（versionCode 23）
 - 最低系统：Android 8.0（API 26），**仅 arm64-v8a**
 - 推理：llama.cpp b12921 静态库 + JNI 进程内运行（CPU，纯离线）
 - 脚本：内置 CPython 3.12（Chaquopy，libpython3.12.so 在 APK 内）
 - 沙箱：内置 PRoot 5.1 + Alpine 3.20 minirootfs（4 MB，随包）
+
+## 1.10.2 更新
+
+| 项目 | 说明 |
+| --- | --- |
+| 应用背景 | 设置 → 背景：从相册选择图片做整个应用的壁纸，可调压暗程度；附带 N0VA 人工桌面官网入口 |
 
 ## 1.10.1 更新
 
