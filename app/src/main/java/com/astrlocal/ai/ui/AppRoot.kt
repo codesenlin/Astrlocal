@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
@@ -82,6 +83,7 @@ import com.astrlocal.ai.ui.components.DividerLine
 import com.astrlocal.ai.ui.components.Dot
 import com.astrlocal.ai.ui.components.GradientLine
 import com.astrlocal.ai.ui.components.Pill
+import com.astrlocal.ai.ui.screens.AccountScreen
 import com.astrlocal.ai.ui.screens.ApiScreen
 import com.astrlocal.ai.ui.screens.ChatScreen
 import com.astrlocal.ai.ui.screens.DevScreen
@@ -109,6 +111,7 @@ enum class Screen(val title: String, val icon: ImageVector, val group: String) {
     Api("接口", Icons.Rounded.CloudQueue, "工作区"),
     Console("控制台", Icons.Rounded.Terminal, "工作区"),
     Settings("设置", Icons.Rounded.Tune, "工作区"),
+    Account("账号", Icons.Rounded.AccountCircle, "工作区"),
 
     Platforms("消息平台", Icons.Rounded.SmartToy, "机器人"),
     Plugins("插件", Icons.Rounded.Extension, "机器人"),
@@ -204,6 +207,7 @@ fun AppRoot(container: AppContainer) {
                     Screen.Api -> ApiScreen(container)
                     Screen.Console -> ConsoleScreen(container)
                     Screen.Settings -> SettingsScreen(container)
+                    Screen.Account -> AccountScreen(container)
                     Screen.Platforms -> PlatformsScreen(container)
                     Screen.Plugins -> PluginsScreen(container)
                     Screen.Persona -> PersonaScreen(container)
@@ -280,6 +284,7 @@ private fun TopBar(screen: Screen, engineLoaded: Boolean, onMenu: () -> Unit) {
                     Screen.Api -> "OpenAI 兼容接口 · 局域网共享"
                     Screen.Console -> "运行状态与实时日志"
                     Screen.Settings -> "推理参数与偏好"
+                    Screen.Account -> "AstrLocal账号 · 邮箱注册 / 登录"
                     Screen.Platforms -> "把 Telegram / QQ / Discord 接到本机模型"
                     Screen.Plugins -> "指令与自动能力的开关"
                     Screen.Persona -> "机器人以什么身份说话"
@@ -330,6 +335,7 @@ private fun SidePanel(
     val running by container.bot.running.collectAsState()
     val installed by container.models.installed.collectAsState()
     val platforms by container.botStore.platforms.collectAsState()
+    val account by container.account.state.collectAsState()
     val api = container.api
 
     BoxWithConstraints(Modifier.fillMaxHeight()) {
@@ -371,7 +377,7 @@ private fun SidePanel(
                     Column(Modifier.weight(1f)) {
                         Text("AstrLocal", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
                         Text(
-                            "手机上的私有 AI",
+                            if (account.loggedIn) account.displayName else "手机上的私有 AI",
                             style = MaterialTheme.typography.labelMedium,
                             color = Palette.TextFaint
                         )

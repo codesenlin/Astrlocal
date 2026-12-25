@@ -30,6 +30,7 @@ class AppContainer(context: Context) {
 
     val appContext: Context = context.applicationContext
     val settings = SettingsStore(appContext)
+    val account = AccountStore(appContext)
     val device = DeviceProfile.read(appContext)
     val models = ModelManager(appContext)
     val chat = ChatStore(appContext)

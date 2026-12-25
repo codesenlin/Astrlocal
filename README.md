@@ -6,11 +6,19 @@
 AI 机器人主机，并对局域网/公网暴露 OpenAI 兼容接口。
 
 - 包名：`com.astrlocal.ai`
-- 版本：2.0.0（versionCode 24）
+- 版本：2.0.1（versionCode 25）
 - 最低系统：Android 8.0（API 26），**仅 arm64-v8a**
 - 推理：llama.cpp b12921 静态库 + JNI 进程内运行（CPU，纯离线）
 - 脚本：内置 CPython 3.12（Chaquopy，libpython3.12.so 在 APK 内）
 - 沙箱：内置 PRoot 5.1 + Alpine 3.20 minirootfs（4 MB，随包）
+
+## 2.0.1 更新（AstrLocal 账号）
+
+| 项目 | 说明 |
+| --- | --- |
+| AstrLocal 账号 | 新增「账号」页：用邮箱注册 / 登录，账号统一显示为「AstrLocal账号」；注册接口 cat-email.cnplaymc.xyz（POST JSON，邮箱字段 target），登录状态只保存在本机 |
+| 侧边栏 | 登录后侧边栏标题下方显示「AstrLocal账号」 |
+| 版本号 | 升级到 2.0.1（versionCode 25） |
 
 ## 2.0.0 更新（GBox 外部 AI 应用）
 
