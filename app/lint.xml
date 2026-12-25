@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- targetSdk 暂留 35：升 36/37 的 edge-to-edge / 预测式返回属运行时行为变更，单独验 -->
+    <issue id="OldTargetApi" severity="ignore" />
+    <!-- 仅 arm64-v8a，不做 x86_64/ChromeOS -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+    <!-- 只有一台 4 核本机，按 model 文件大小判断磁盘余量是刻意的 -->
+    <issue id="UsableSpace">
+        <ignore path="src/main/java/com/astrlocal/ai/core/ModelManager.kt" />
+    </issue>
+    <!-- adaptive-icon 不能放进无版本 qualifier 的 mipmap-anydpi：AAPT2 链接会报
+         "resource mipmap/ic_launcher not found"，所以 mipmap-anydpi-v26 必须保留 -->
+    <issue id="ObsoleteSdkInt">
+        <ignore path="src/main/res/mipmap-anydpi-v26" />
+    </issue>
+    <!-- 局域网/自建端点是明文 http，且允许用户 CA（自签代理）；侧载本地工具按设计接受 -->
+    <issue id="InsecureBaseConfiguration">
+        <ignore path="src/main/res/xml/network_security_config.xml" />
+    </issue>
+    <issue id="AcceptsUserCertificates">
+        <ignore path="src/main/res/xml/network_security_config.xml" />
+    </issue>
+    <!-- ML Kit 自带的 .so 不是 16 KB 对齐，上游产物，等依赖升级 -->
+    <issue id="Aligned16KB" severity="ignore" />
+</lint>

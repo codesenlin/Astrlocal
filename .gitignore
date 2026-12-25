@@ -41,5 +41,5 @@ Thumbs.db
 tmp/
 
 # 预编译二进制：体积过大，改由 Release 提供
-/app/src/main/cpp/prebuilt/arm64-v8a/*.a
-/app/src/main/jniLibs/arm64-v8a/libcloudflared.so
+/app/src/main/cpp/prebuilt/*/*.a
+/app/src/main/jniLibs/*/libcloudflared.so

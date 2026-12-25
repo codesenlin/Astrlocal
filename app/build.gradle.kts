@@ -1,14 +1,21 @@
+// AGP 9 的新 DSL 里 externalNativeBuild / cmake 块仍标 @Incubating（接口会变但功能稳定），
+// 抑制 IDE 的「不稳定的 API 用法」提示；这是 CMake 配置的标准写法。
+@file:Suppress("UnstableApiUsage")
+
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
-    id("com.chaquo.python")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.chaquopy)
 }
 
 android {
     namespace = "com.astrlocal.ai"
-    compileSdk = 35
-    ndkVersion = "28.2.13676358"
+    // androidx.core 1.19 / compose-bom 2025.10 要求编译目标 >= 37；targetSdk 仍是 35，
+    // 不改运行时行为，只用新 SDK 的编译期 API。
+    compileSdk = 37
+    ndkVersion = providers.gradleProperty("astr.ndkVersion").get()
 
     signingConfigs {
         // The default debug keystore lives in %USERPROFILE%\.android, which is not writable
@@ -29,7 +36,7 @@ android {
         versionName = "2.0.1"
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
         }
 
         externalNativeBuild {
@@ -43,7 +50,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
+            version = providers.gradleProperty("astr.cmakeVersion").get()
         }
     }
 
@@ -62,11 +69,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += listOf("-Xjvm-default=all")
     }
 
     buildFeatures {
@@ -91,10 +93,22 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+        freeCompilerArgs.add("-jvm-default=enable")
+    }
+}
+
 chaquopy {
     defaultConfig {
-        version = "3.12"
-        buildPython = listOf("C:/Users/Lenovo/AppData/Local/Programs/Python/Python312/python.exe")
+        // 3.12 起 Chaquopy 只给 64 位 ABI 提供 libpython（arm64-v8a / x86_64），
+        // 3.11 是最后一个四架构齐全的；为了保住四个 ABI 用 3.11。
+        version = "3.11"
+        // 构建期跑 pip 的本机 Python（Chaquopy 要求版本与目标 major.minor 一致且带 pip）。
+        // 原仓库 Windows 上写的是 C:/Users/Lenovo/.../python.exe；这台 Linux 系统只有
+        // Python 3.10，用 uv 装了 3.11（uv python install 3.11）。
+        buildPython = listOf("/home/forest/.local/share/uv/python/cpython-3.11-linux-x86_64-gnu/bin/python3.11")
         pip {
             // 纯 Python 包，构建期装进 APK；带 C 扩展的包装不上（没有交叉编译工具链）
             install("requests")
@@ -104,32 +118,32 @@ chaquopy {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
 
-    val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
+    val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
-    debugImplementation("androidx.compose.ui:ui-tooling")
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
+    debugImplementation(libs.androidx.compose.ui.tooling)
 
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation(libs.okhttp)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.nanohttpd)
 
     // 识图：端侧文字识别（中英混排），不联网、不上传图片
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.0")
+    implementation(libs.mlkit.text.recognition.chinese)
     // 物品/动物/场景识别（自带端侧模型，离线）
-    implementation("com.google.mlkit:image-labeling:17.0.9")
+    implementation(libs.mlkit.image.labeling)
     // 文件读写：用户自选文件夹（SAF）
-    implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation(libs.androidx.documentfile)
     // 内置打包：解 Termux 的 .deb（data.tar.xz）用
-    implementation("org.tukaani:xz:1.9")
+    implementation(libs.xz)
 }
