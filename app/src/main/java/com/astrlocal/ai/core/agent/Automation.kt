@@ -18,6 +18,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * 手机操控执行层：dump 把屏幕读成带序号的清单，tap/input/swipe 按序号或坐标操作。
@@ -31,7 +32,7 @@ object Automation {
         private set
 
     /** 无障碍服务在系统设置里显示的入口名。 */
-    val serviceLabel: String = "AstrLocal 手机操控"
+    const val serviceLabel: String = "AstrLocal 手机操控"
 
     @Volatile
     private var svc: AstrAccessService? = null
@@ -110,7 +111,7 @@ object Automation {
      */
     fun dump(limit: Int = 90): String {
         val cap = limit.coerceIn(1, 300)
-        val res = onMainBlocking<Pair<String, List<Item>>?>(2000) {
+        val res = onMainBlocking(2000) {
             val snap = buildSnapshot(cap) ?: return@onMainBlocking null
             try {
                 snap.pkg to snap.items
@@ -121,7 +122,7 @@ object Automation {
         if (res == null) {
             return "当前应用：未知\n（读不到屏幕：无障碍服务可能没开，或在系统设置里打开「AstrLocal 手机操控」）"
         }
-        val (pkg, items) = res
+        val [pkg, items] = res
         lastItems = items
         val sb = StringBuilder("当前应用：")
         sb.append(pkg.ifEmpty { "未知" })
@@ -177,7 +178,7 @@ object Automation {
 
     /** 从屏幕中心按 dx,dy 位移滑动。 */
     suspend fun swipe(dx: Int, dy: Int, durationMs: Long = 320): Boolean = runCatching {
-        val (w, h) = screenSize()
+        val [w, h] = screenSize()
         if (w < 8 || h < 8) return@runCatching false
         val cx = w / 2f
         val cy = h / 2f
@@ -203,7 +204,7 @@ object Automation {
 
     /** 单纯的等待，调用方断开协程即可打断。 */
     suspend fun waitFor(ms: Long) {
-        delay(ms.coerceIn(0L, 60_000L))
+        delay(ms.coerceIn(0L, 60_000L).milliseconds)
     }
 
     // ---------- 打开应用 ----------
@@ -220,7 +221,7 @@ object Automation {
             resolved.mapNotNull { ri ->
                 val ai = ri.activityInfo ?: return@mapNotNull null
                 val pkg = ai.packageName ?: return@mapNotNull null
-                val label = runCatching { ri.loadLabel(pm)?.toString().orEmpty() }.getOrDefault("")
+                val label = runCatching { ri.loadLabel(pm).toString() }.getOrDefault("")
                 Triple(pkg, label, ai.name)
             }.distinctBy { it.first }
         }
@@ -235,7 +236,7 @@ object Automation {
             val ok = runCatching {
                 s.startActivity(direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }.isSuccess
-            if (ok) delay(400L)
+            if (ok) delay(400L.milliseconds)
             return@runCatching ok
         }
         val launch = Intent(Intent.ACTION_MAIN)
@@ -243,7 +244,7 @@ object Automation {
             .setClassName(hit.first, hit.third)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val ok = runCatching { s.startActivity(launch) }.isSuccess
-        if (ok) delay(400L)
+        if (ok) delay(400L.milliseconds)
         ok
     }.getOrDefault(false)
 
@@ -301,12 +302,12 @@ object Automation {
                 var cur: AccessibilityNodeInfo? = n
                 var depth = 0
                 while (cur != null && depth < 5) {
-                    if (runCatching { cur!!.isClickable }.getOrDefault(false) &&
-                        runCatching { cur!!.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                    if (runCatching { cur.isClickable }.getOrDefault(false) &&
+                        runCatching { cur.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
                     ) {
                         return@withContext true
                     }
-                    cur = runCatching { cur!!.parent }.getOrNull()?.let { snap.track(it) }
+                    cur = runCatching { cur.parent }.getOrNull()?.let { snap.track(it) }
                     depth++
                 }
                 false
@@ -402,7 +403,7 @@ object Automation {
     // ---------- 内部：手势 ----------
 
     private suspend fun pressAt(x: Int, y: Int, durationMs: Long): Boolean {
-        val (w, h) = screenSize()
+        val [w, h] = screenSize()
         if (w < 8 || h < 8) return false
         val px = x.coerceIn(2, w - 3).toFloat()
         val py = y.coerceIn(2, h - 3).toFloat()
@@ -417,8 +418,8 @@ object Automation {
     /** 派发手势并等回调，超时或未提交都算失败。 */
     private suspend fun dispatchWait(g: GestureDescription, timeoutMs: Long = 2500L): Boolean {
         val s = svc ?: return false
-        val r = withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine<Boolean> { cont ->
+        val r = withTimeoutOrNull(timeoutMs.milliseconds) {
+            suspendCancellableCoroutine { cont ->
                 val sent = runCatching {
                     s.dispatch(g, cb = { ok -> if (cont.isActive) cont.resume(ok) })
                 }.getOrDefault(false)
@@ -432,7 +433,7 @@ object Automation {
     private fun <T> onMainBlocking(timeoutMs: Long = 2000L, block: () -> T): T? {
         if (Looper.myLooper() == Looper.getMainLooper()) return runCatching(block).getOrNull()
         return runCatching {
-            runBlocking { withTimeoutOrNull(timeoutMs) { withContext(Dispatchers.Main) { block() } } }
+            runBlocking { withTimeoutOrNull(timeoutMs.milliseconds) { withContext(Dispatchers.Main) { block() } } }
         }.getOrNull()
     }
 

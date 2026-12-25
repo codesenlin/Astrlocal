@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import kotlin.coroutines.resume
+import androidx.core.graphics.scale
 
 /**
  * 端侧识图与文件读取工具。
@@ -49,16 +50,16 @@ object Ocr {
         withContext(Dispatchers.IO) {
             runCatching {
                 val image = InputImage.fromFilePath(context, uri)
-                suspendCancellableCoroutine<List<String>> { cont ->
+                suspendCancellableCoroutine { cont ->
                     labeler.process(image)
                         .addOnSuccessListener { labels ->
                             if (cont.isActive) {
                                 cont.resume(
-                                    labels.filter { it.confidence >= 0.55f }
+                                    labels.asSequence().filter { it.confidence >= 0.55f }
                                         .sortedByDescending { it.confidence }
                                         .take(top)
                                         .map { humanize(it.text) }
-                                        .distinct()
+                                        .distinct().toList()
                                 )
                             }
                         }
@@ -119,10 +120,10 @@ object Ocr {
     suspend fun imageToText(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
         runCatching {
             val image = InputImage.fromFilePath(context, uri)
-            suspendCancellableCoroutine<String> { cont ->
+            suspendCancellableCoroutine { cont ->
                 client.process(image)
                     .addOnSuccessListener { result ->
-                        if (cont.isActive) cont.resume(result.text ?: "")
+                        if (cont.isActive) cont.resume(result.text)
                     }
                     .addOnFailureListener {
                         if (cont.isActive) cont.resume("")
@@ -161,7 +162,7 @@ object Ocr {
                 val scale = side.toFloat() / longest
                 val w = (decoded.width * scale).toInt().coerceAtLeast(1)
                 val h = (decoded.height * scale).toInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(decoded, w, h, true)
+                decoded.scale(w, h)
             } else {
                 decoded
             }
@@ -252,8 +253,7 @@ object Files {
     /** 扩展名是否在白名单里。 */
     private fun isTextByName(name: String): Boolean {
         val dot = name.lastIndexOf('.')
-        if (dot < 0 || dot == name.length - 1) return false
-        return name.substring(dot + 1).lowercase() in TEXT_EXT
+        return !(dot < 0 || dot == name.length - 1) && name.substring(dot + 1).lowercase() in TEXT_EXT
     }
 
     /** 前 200 个字符里控制字符比例超过 10% 视为二进制。 */

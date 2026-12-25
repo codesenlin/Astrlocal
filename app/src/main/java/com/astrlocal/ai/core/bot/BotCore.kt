@@ -17,6 +17,7 @@ import com.astrlocal.ai.core.plugin.BotPluginBridge
 import com.astrlocal.ai.core.plugin.CustomPlugin
 import com.astrlocal.ai.core.plugin.Effort
 import com.astrlocal.ai.core.plugin.WhalePersona
+import com.astrlocal.ai.core.vision.Vision
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,14 +29,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
-import com.astrlocal.ai.core.vision.Vision
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 data class BotLog(val at: Long, val level: String, val text: String) {
     val time: String
@@ -194,7 +194,7 @@ class BotCore(
     }
 
     private fun delayQuiet() {
-        runCatching { runBlocking { delay(300) } }
+        runCatching { runBlocking { delay(300.milliseconds) } }
     }
 
     fun platformRuntime(id: String): BotPlatform? = runtimes[id]
@@ -333,7 +333,7 @@ class BotCore(
         val p = plugins
         if (p != null) {
             val key = msg.platformId + ":" + msg.conversationId
-            p.match(text)?.let { (plugin, args) ->
+            p.match(text)?.let { [plugin, args] ->
                 lastPlugin[key] = plugin to args
                 val result = p.run(plugin, args)
                 pendingButtons[key] = result.buttons
@@ -488,7 +488,7 @@ class BotCore(
             )
             log("info", "云端模型 ${target.display} 回复 ${raw.length} 字")
         } else if (useLocal) {
-            val (r, stats) = engine.generate(history, tuned) { }
+            val [r, stats] = engine.generate(history, tuned) { }
             raw = r
             log("info", "回复 ${stats.tokens} tokens · ${String.format(Locale.US, "%.1f", stats.tps)} tok/s")
         } else {
@@ -524,8 +524,7 @@ class BotCore(
 
     /** 本机模型是否可用：指定了某个云端端点的机器人不去碰本机。 */
     private fun localModelAllowed(cfg: PlatformConfig?): Boolean {
-        if (!engine.state.value.loaded) return false
-        return !cfg?.modelRef.orEmpty().startsWith("remote:")
+        return engine.state.value.loaded && !cfg?.modelRef.orEmpty().startsWith("remote:")
     }
 
     /**
@@ -788,7 +787,7 @@ class BotCore(
         store.pluginEnabled(id, BuiltinPlugins.byId(id)?.default ?: true)
 
     /** Non-command phrases (weather-ish shortcuts, reminders). Kept tiny and predictable. */
-    private suspend fun phrasePlugin(text: String): String? {
+    private fun phrasePlugin(text: String): String? {
         if (pluginOn("phrase_time") && Regex("^(几点了|现在几点|what time)").containsMatchIn(text)) {
             return "现在是 " + Clock.human()
         }
@@ -831,38 +830,38 @@ class BotCore(
     private suspend fun cronLoop() {
         while (scope.isActive) {
             runCatching { tickCron() }
-            delay(20_000)
+            delay(20_000.milliseconds)
         }
     }
 
     private suspend fun tickCron() {
         val now = Calendar.getInstance()
         val minuteKey = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
-        for (job in store.crons.value) {
-            if (!job.enabled) continue
-            val last = Calendar.getInstance().apply { timeInMillis = job.lastRun }
+        for ((id, name, expr, platformId, conversation, prompt, enabled, lastRun) in store.crons.value) {
+            if (!enabled) continue
+            val last = Calendar.getInstance().apply { timeInMillis = lastRun }
             val lastKey = last.get(Calendar.HOUR_OF_DAY) * 60 + last.get(Calendar.MINUTE)
             val sameDay = last.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
-            if (sameDay && lastKey == minuteKey && job.lastRun > 0) continue
-            if (!CronSpec.matches(job.expr, now)) continue
-            if (job.platformId.isBlank() || job.conversation.isBlank()) {
-                log("warn", "定时任务「${job.name}」缺少目标会话")
+            if (sameDay && lastKey == minuteKey && lastRun > 0) continue
+            if (!CronSpec.matches(expr, now)) continue
+            if (platformId.isBlank() || conversation.isBlank()) {
+                log("warn", "定时任务「${name}」缺少目标会话")
                 continue
             }
-            log("info", "触发定时任务 ${job.name}")
+            log("info", "触发定时任务 $name")
             val msg = BotMessage(
-                platformId = job.platformId,
-                platformName = store.platform(job.platformId)?.display ?: "定时",
-                conversationId = job.conversation,
-                conversationName = job.conversation,
+                platformId = platformId,
+                platformName = store.platform(platformId)?.display ?: "定时",
+                conversationId = conversation,
+                conversationName = conversation,
                 userId = "cron",
                 userName = "定时任务",
-                text = job.prompt,
-                isGroup = job.conversation.startsWith("group:")
+                text = prompt,
+                isGroup = conversation.startsWith("group:")
             )
-            val text = runCatching { answer(msg, job.prompt) }.getOrElse { "定时任务失败：${it.message}" }
-            send(job.platformId, job.conversation, text)
-            store.markCronRun(job.id)
+            val text = runCatching { answer(msg, prompt) }.getOrElse { "定时任务失败：${it.message}" }
+            send(platformId, conversation, text)
+            store.markCronRun(id)
         }
     }
 
@@ -922,7 +921,7 @@ class BotCore(
             platformId = rt.config.id,
             platformName = rt.config.display,
             conversationId = id,
-            conversationName = if (user.isBlank()) "网页访客" else user,
+            conversationName = user.ifBlank { "网页访客" },
             userId = id,
             userName = user.ifBlank { "网页访客" },
             text = body,
@@ -931,7 +930,7 @@ class BotCore(
         scope.launch { handleInbound(message) }
     }
 
-    fun resolveWebhook(session: fi.iki.elonen.NanoHTTPD.IHTTPSession): String {
+    fun resolveWebhook(session: NanoHTTPD.IHTTPSession): String {
         val body = readBody(session)
         val json = runCatching { JSONObject(body) }.getOrElse { JSONObject() }
         val text = json.optString("text").ifBlank { json.optString("message") }.trim()
@@ -956,7 +955,7 @@ class BotCore(
         return JSONObject().put("reply", reply).toString()
     }
 
-    private fun readBody(session: fi.iki.elonen.NanoHTTPD.IHTTPSession): String = runCatching {
+    private fun readBody(session: NanoHTTPD.IHTTPSession): String = runCatching {
         val files = HashMap<String, String>()
         session.parseBody(files)
         files["postData"].orEmpty()
@@ -981,7 +980,7 @@ class BotHttpServer(port: Int, private val core: BotCore) : NanoHTTPD(port) {
         )
         if (session.method == Method.OPTIONS) {
             val r = newFixedLengthResponse(Response.Status.OK, "text/plain", "")
-            cors.forEach { (k, v) -> r.addHeader(k, v) }
+            cors.forEach { [k, v] -> r.addHeader(k, v) }
             return r
         }
         return try {
@@ -1062,7 +1061,7 @@ class BotHttpServer(port: Int, private val core: BotCore) : NanoHTTPD(port) {
                         )
                     }
                 }
-            }.also { r -> cors.forEach { (k, v) -> r.addHeader(k, v) } }
+            }.also { r -> cors.forEach { [k, v] -> r.addHeader(k, v) } }
         } catch (t: Throwable) {
             newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", t.message ?: "error")
         }
@@ -1117,8 +1116,7 @@ object CronSpec {
     }
 
     private fun field(spec: String, value: Int, min: Int, max: Int): Boolean {
-        if (spec == "*" || spec.equals("?", ignoreCase = true)) return true
-        return spec.split(',').any { raw ->
+        return spec == "*" || spec.equals("?", ignoreCase = true) || spec.split(',').any { raw ->
             run {
                 val step = if (raw.contains('/')) raw.substringAfter('/').toIntOrNull() else null
                 val range = raw.substringBefore('/')
@@ -1140,7 +1138,7 @@ object CronSpec {
     fun describe(expr: String): String {
         val p = expr.trim().split(Regex("\\s+"))
         if (p.size != 5) return "格式错误"
-        val (m, h, dom, mon, dow) = p
+        val [m, h, dom, mon, dow] = p
         return when {
             mon == "*" && dom == "*" && dow == "*" && m.matches(Regex("\\d+")) && h.matches(Regex("\\d+")) ->
                 "每天 %02d:%02d".format(h.toInt(), m.toInt())

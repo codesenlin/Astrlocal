@@ -7,6 +7,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.core.content.edit
 
 /**
  * Remembers the last uncaught exception on disk so the next launch can show it.
@@ -41,7 +42,7 @@ object CrashGuard {
                 sb.append(Log.getStackTraceString(error))
                 File(app.filesDir, FILE_NAME).writeText(sb.toString())
                 app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().putBoolean(KEY, true).apply()
+                    .edit { putBoolean(KEY, true) }
             }
             previous?.uncaughtException(thread, error)
         }
@@ -59,7 +60,7 @@ object CrashGuard {
 
     fun clear(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY, false).apply()
+            .edit {putBoolean(KEY, false)}
     }
 
     private const val TRAIL_FILE = "breadcrumbs.txt"

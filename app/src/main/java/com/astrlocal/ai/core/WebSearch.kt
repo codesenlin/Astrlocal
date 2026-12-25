@@ -96,7 +96,7 @@ class WebSearch(
             .post(form)
             .build()
         val html = http.newCall(req).execute().use { r ->
-            if (r.isSuccessful) r.body?.string() else null
+            if (r.isSuccessful) r.body.string() else null
         } ?: return emptyList()
         return parseDuckDuckGo(html, limit)
     }
@@ -132,7 +132,7 @@ class WebSearch(
             .toList()
 
         val out = ArrayList<WebHit>(limit)
-        for ((i, link) in links.withIndex()) {
+        for ([i, link] in links.withIndex()) {
             if (out.size >= limit) break
             val nextAt = links.getOrNull(i + 1)?.first ?: Int.MAX_VALUE
             // 只认"本条的链接之后、下一条链接之前"的摘要，避免串行错位
@@ -173,7 +173,7 @@ class WebSearch(
             .get()
             .build()
         val text = http.newCall(req).execute().use { r ->
-            if (r.isSuccessful) r.body?.string() else null
+            if (r.isSuccessful) r.body.string() else null
         } ?: return emptyList()
         // 不少实例把 JSON 接口关了，会返回 html —— JSONObject 解析失败就当没有结果
         val arr = runCatching { JSONObject(text).optJSONArray("results") }.getOrNull()
@@ -198,7 +198,7 @@ class WebSearch(
             .post(payload.toRequestBody(jsonType))
             .build()
         val text = http.newCall(req).execute().use { r ->
-            if (r.isSuccessful) r.body?.string() else null
+            if (r.isSuccessful) r.body.string() else null
         } ?: return emptyList()
         val arr = runCatching { JSONObject(text).optJSONArray("results") }.getOrNull()
             ?: return emptyList()
@@ -219,7 +219,7 @@ class WebSearch(
             .get()
             .build()
         val text = http.newCall(req).execute().use { r ->
-            if (r.isSuccessful) r.body?.string() else null
+            if (r.isSuccessful) r.body.string() else null
         } ?: return emptyList()
         val arr = runCatching {
             JSONObject(text).optJSONObject("web")?.optJSONArray("results")
@@ -287,13 +287,13 @@ class WebSearch(
         val body = StringBuilder()
         var used = 0
         var n = 0
-        for (h in hits) {
-            val title = clip(h.title.trim().ifBlank { h.url }, 120)
-            val snippet = clip(h.snippet.trim(), 240)
+        for ((title, url, snippet) in hits) {
+            val title = clip(title.trim().ifBlank { url }, 120)
+            val snippet = clip(snippet.trim(), 240)
             val line = buildString {
                 append(n + 1).append(". ").append(title)
                 if (snippet.isNotEmpty()) append(" — ").append(snippet)
-                append('\n').append("   ").append(h.url)
+                append('\n').append("   ").append(url)
             }
             if (n > 0 && used + line.length + 1 > budget) break
             body.append(line).append('\n')

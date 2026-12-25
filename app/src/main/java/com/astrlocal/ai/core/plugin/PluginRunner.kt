@@ -300,13 +300,13 @@ class PluginRunner(private val container: AppContainer) {
         appendLine("现在：${a.now}")
         appendLine("今天：${a.today}")
         a.days.forEach { appendLine("  $it") }
-        appendLine("${a.note}")
+        appendLine(a.note)
         appendLine()
         appendLine("【来源二 ${b.name}】${b.place}")
         appendLine("现在：${b.now}")
         appendLine("今天：${b.today}")
         b.days.forEach { appendLine("  $it") }
-        appendLine("${b.note}")
+        appendLine(b.note)
         appendLine()
         append(diffLine(a, b))
     }
@@ -580,10 +580,20 @@ class PluginRunner(private val container: AppContainer) {
     private suspend fun httpSource(plugin: CustomPlugin, args: String): PluginResult {
         if (plugin.url.isBlank()) return PluginResult("这个插件没有配置 URL。", plugin.buttons, ok = false)
         val words = args.split(Regex("[\\s,，]+")).filter { it.isNotBlank() }
+        // 这几处编码包一层 Dispatchers.IO，是为了消掉 IDE 的
+        // 「可能在非阻塞上下文中使用阻塞调用」提示；run() 本身已经跑在
+        // Dispatchers.IO 里，这里算是双保险。
         val url = plugin.url
-            .replace("{q}", URLEncoder.encode(args, "UTF-8"))
-            .replace("{city}", URLEncoder.encode(words.getOrNull(0).orEmpty(), "UTF-8"))
-            .replace("{district}", URLEncoder.encode(words.getOrNull(1).orEmpty(), "UTF-8"))
+            .replace("{q}", withContext(Dispatchers.IO) {
+                URLEncoder.encode(args, "UTF-8")
+            })
+            .replace("{city}", withContext(Dispatchers.IO) {
+                URLEncoder.encode(words.getOrNull(0).orEmpty(), "UTF-8")
+            })
+            .replace("{district}",
+                withContext(Dispatchers.IO) {
+                    URLEncoder.encode(words.getOrNull(1).orEmpty(), "UTF-8")
+                })
 
         val body = get(url) ?: return PluginResult("接口没有响应：$url", plugin.buttons, ok = false)
         val factual = body.take(3000)
@@ -633,7 +643,7 @@ class PluginRunner(private val container: AppContainer) {
                 maxTokens = maxTokens,
                 onToken = { sb.append(it) }
             )
-            val out = if (text.isNotBlank()) text else sb.toString()
+            val out = text.ifBlank { sb.toString() }
             if (out.isNotBlank()) return clean(out)
         }
 
@@ -660,7 +670,7 @@ class PluginRunner(private val container: AppContainer) {
             .build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            resp.body?.string()
+            resp.body.string()
         }
     }.getOrNull()
 }

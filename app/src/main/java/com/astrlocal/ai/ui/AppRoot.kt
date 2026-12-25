@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
@@ -45,7 +46,6 @@ import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.SmartToy
@@ -70,9 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -116,7 +114,7 @@ enum class Screen(val title: String, val icon: ImageVector, val group: String) {
     Platforms("消息平台", Icons.Rounded.SmartToy, "机器人"),
     Plugins("插件", Icons.Rounded.Extension, "机器人"),
     Persona("人格", Icons.Rounded.Face, "机器人"),
-    Knowledge("知识库", Icons.Rounded.MenuBook, "机器人"),
+    Knowledge("知识库", Icons.AutoMirrored.Rounded.MenuBook, "机器人"),
     Cron("定时任务", Icons.Rounded.Schedule, "机器人"),
     SubAgent("子代理", Icons.Rounded.Hub, "机器人"),
     Stickers("表情包", Icons.Rounded.EmojiEmotions, "机器人"),
@@ -135,7 +133,7 @@ fun AppRoot(container: AppContainer) {
     var drawerOpen by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipText = rememberClipText()
     var crash by remember { mutableStateOf<String?>(null) }
 
     // Surface the previous crash (if any) on next launch, so a bug report costs one tap.
@@ -162,7 +160,7 @@ fun AppRoot(container: AppContainer) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    clipboard.setText(AnnotatedString(crash!!))
+                    clipText(crash!!)
                 }) { Text("复制") }
             },
             dismissButton = {
@@ -392,7 +390,7 @@ private fun SidePanel(
                 Spacer(Modifier.height(16.dp))
             }
 
-            groups.forEach { (group, groupScreens) ->
+            groups.forEach { [group, groupScreens] ->
                 item(key = "gh_$group") {
                     Row(
                         Modifier.fillMaxWidth().padding(bottom = 4.dp),

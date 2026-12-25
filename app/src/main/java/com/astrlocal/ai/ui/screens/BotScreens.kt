@@ -3,8 +3,8 @@ package com.astrlocal.ai.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,21 +19,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -56,23 +51,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astrlocal.ai.core.AppContainer
 import com.astrlocal.ai.core.Net
-import com.astrlocal.ai.core.bot.BotLog
 import com.astrlocal.ai.core.bot.BuiltinPlugins
 import com.astrlocal.ai.core.bot.CronJob
 import com.astrlocal.ai.core.bot.CronSpec
 import com.astrlocal.ai.core.bot.KbDoc
 import com.astrlocal.ai.core.bot.Persona
+import com.astrlocal.ai.core.bot.Phase
 import com.astrlocal.ai.core.bot.PlatformConfig
 import com.astrlocal.ai.core.bot.PlatformKind
 import com.astrlocal.ai.core.bot.PlatformState
-import com.astrlocal.ai.core.bot.Phase
 import com.astrlocal.ai.core.bot.SubAgent
 import com.astrlocal.ai.ui.components.DividerLine
 import com.astrlocal.ai.ui.components.Dot
@@ -163,7 +156,7 @@ fun PlatformsScreen(container: AppContainer) {
     val settings by container.settings.state.collectAsState()
     val lan = remember { Net.localIpv4() ?: "127.0.0.1" }
     val remotes by container.remotes.endpoints.collectAsState()
-    val engineLoaded = container.engine.state.value.loaded
+    val engineLoaded = container.engine.state.collectAsState().value.loaded
     // 平台编辑框里的模型候选：本机（已载入才有）+ 每个云端/局域网端点
     val modelChoices = buildList {
         if (engineLoaded) add("local" to "本机模型")
@@ -245,7 +238,7 @@ fun PlatformsScreen(container: AppContainer) {
 
         items(platforms, key = { it.id }) { cfg ->
             val rt = container.bot.platformRuntime(cfg.id)
-            val st = if (rt != null) rt.state.collectAsState().value else PlatformState()
+            val st = rt?.state?.collectAsState()?.value ?: PlatformState()
             GlassCard(onClick = { editing = cfg }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Dot(if (cfg.enabled && running) phaseColor(st.phase) else Palette.TextFaint)
@@ -274,7 +267,7 @@ fun PlatformsScreen(container: AppContainer) {
                     Pill(cfg.kind.label, Palette.VioletSoft)
                     if (cfg.kind == PlatformKind.QQOFFICIAL) {
                         IconButton(onClick = { traceFor = cfg }) {
-                            Icon(Icons.Rounded.ReceiptLong, "事件追踪", Modifier.size(18.dp), tint = Palette.Teal)
+                            Icon(Icons.AutoMirrored.Rounded.ReceiptLong, "事件追踪", Modifier.size(18.dp), tint = Palette.Teal)
                         }
                         IconButton(onClick = { adminFor = cfg }) {
                             Icon(Icons.Rounded.Groups, "群管理", Modifier.size(18.dp), tint = Palette.VioletSoft)
@@ -485,7 +478,7 @@ private fun PlatformEditDialog(
         Text("这个机器人用哪个模型", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             val choices = listOf("" to "跟随全局") + modelChoices
-            choices.forEach { (ref, name) ->
+            choices.forEach { [ref, name] ->
                 Box(Modifier.clickable { modelRef = ref }) {
                     Pill(name, if (modelRef == ref) Palette.Violet else Palette.TextFaint)
                 }

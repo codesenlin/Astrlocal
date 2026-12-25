@@ -7,9 +7,9 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 
 /**
- * 内置 CPython 3.12（Chaquopy）。
+ * 内置 CPython 3.11（Chaquopy 17.2.0）。
  *
- * libpython3.12.so 就在 APK 的 lib/arm64-v8a 里，进程内直接跑 —— 不需要 Termux，
+ * libpython3.11.so 就在 APK 的 lib/<abi> 里（四 ABI 都有），进程内直接跑 —— 不需要 Termux，
  * 不经过 execve，因此不受 targetSdk≥29 的 noexec 限制。自带 stdlib，外加构建期
  * pip 装进来的 requests / beautifulsoup4（纯 Python 包）。
  */
@@ -44,7 +44,7 @@ object PyRuntime {
         }
     }
 
-    /** 例如 "CPython 3.12.3" */
+    /** 例如 "CPython 3.11.17" */
     fun version(context: Context): String {
         ensure(context)?.let { return "启动失败：$it" }
         return runCatching {

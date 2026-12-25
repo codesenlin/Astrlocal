@@ -181,7 +181,7 @@ fun PluginEditorDialog(
 
                 Text("数据来源", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CustomPlugin.SOURCES.forEach { (id, label) ->
+                    CustomPlugin.SOURCES.forEach { [id, label] ->
                         val on = source == id
                         Text(
                             label,

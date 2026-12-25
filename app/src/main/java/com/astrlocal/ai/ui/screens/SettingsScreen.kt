@@ -44,9 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -63,6 +61,7 @@ import com.astrlocal.ai.ui.components.PrimaryButton
 import com.astrlocal.ai.ui.components.SectionHeader
 import com.astrlocal.ai.ui.theme.Palette
 import kotlinx.coroutines.launch
+import com.astrlocal.ai.ui.rememberClipText
 
 @Composable
 fun SettingsScreen(container: AppContainer) {
@@ -247,8 +246,8 @@ fun SettingsScreen(container: AppContainer) {
                         )
                     }
                     Pill(
-                        if (container.bot.running.value) "运行中" else "未运行",
-                        if (container.bot.running.value) Palette.Green else Palette.TextFaint
+                        if (container.bot.running.collectAsState().value) "运行中" else "未运行",
+                        if (container.bot.running.collectAsState().value) Palette.Green else Palette.TextFaint
                     )
                 }
                 Spacer(Modifier.height(10.dp))
@@ -589,7 +588,7 @@ fun SettingsScreen(container: AppContainer) {
 @Composable
 private fun AccessSummary(container: AppContainer) {
     val settings by container.settings.state.collectAsState()
-    val clip = LocalClipboardManager.current
+    val clipText = rememberClipText()
     var publicIp by remember { mutableStateOf<String?>(null) }
     var copied by remember { mutableStateOf("") }
     var showAllKeys by remember { mutableStateOf(false) }
@@ -602,7 +601,7 @@ private fun AccessSummary(container: AppContainer) {
     val wanUrl = publicIp?.let { "http://$it:${settings.serverPort}" }
 
     fun copy(value: String, tag: String) {
-        clip.setText(AnnotatedString(value))
+        clipText(value)
         copied = tag
     }
 

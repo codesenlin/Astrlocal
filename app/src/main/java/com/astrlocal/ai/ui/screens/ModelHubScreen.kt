@@ -26,8 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WifiFind
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -54,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -124,7 +124,7 @@ fun ModelHubScreen(container: AppContainer, onGoChat: () -> Unit) {
     var peers by remember { mutableStateOf<List<LanPeer>>(emptyList()) }
     var pairError by remember { mutableStateOf("") }
     // onlineOf() 是普通 map 而不是 State：探活结束后靠这个计数重算一次左侧小圆点
-    var probeEpoch by remember { mutableStateOf(0) }
+    var probeEpoch by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) { container.models.resolveAll(device) }
 
@@ -233,7 +233,7 @@ fun ModelHubScreen(container: AppContainer, onGoChat: () -> Unit) {
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Pill("${device.abi}", Palette.VioletSoft)
+                    Pill(device.abi, Palette.VioletSoft)
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -710,8 +710,7 @@ private fun ModelRow(
     onCancel: () -> Unit,
     onLoad: () -> Unit
 ) {
-    val dl = download as? DlState.Downloading
-    val isThis = dl?.entryId == entry.id
+    val downloading = (download as? DlState.Downloading)?.takeIf { it.entryId == entry.id }
     val failed = (download as? DlState.Failed)?.entryId == entry.id
     val verifying = (download as? DlState.Verifying)?.entryId == entry.id
 
@@ -742,7 +741,7 @@ private fun ModelRow(
 
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Pill("${sizeMb} MB", Palette.TextDim)
+            Pill("$sizeMb MB", Palette.TextDim)
             Spacer(Modifier.width(6.dp))
             Pill("ctx ${entry.nativeCtx / 1024}K", Palette.TextDim)
             Spacer(Modifier.width(6.dp))
@@ -752,10 +751,10 @@ private fun ModelRow(
             }
         }
 
-        if (isThis && dl != null) {
+        if (downloading != null) {
             Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(
-                progress = { dl.progress },
+                progress = { downloading.progress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
@@ -767,10 +766,10 @@ private fun ModelRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     buildString {
-                        append("${(dl.progress * 100).toInt()}%  ·  ")
-                        append("${dl.doneBytes / 1048576} / ${dl.totalBytes / 1048576} MB")
-                        if (dl.speedBps > 0) append("  ·  ${"%.1f".format(dl.speedBps / 1048576.0)} MB/s")
-                        if (dl.etaSeconds >= 0) append("  ·  剩余 ${dl.etaSeconds}s")
+                        append("${(downloading.progress * 100).toInt()}%  ·  ")
+                        append("${downloading.doneBytes / 1048576} / ${downloading.totalBytes / 1048576} MB")
+                        if (downloading.speedBps > 0) append("  ·  ${"%.1f".format(downloading.speedBps / 1048576.0)} MB/s")
+                        if (downloading.etaSeconds >= 0) append("  ·  剩余 ${downloading.etaSeconds}s")
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = Palette.TextDim,
@@ -783,7 +782,7 @@ private fun ModelRow(
             Text("校验文件完整性…", style = MaterialTheme.typography.labelMedium, color = Palette.Teal)
         } else if (failed) {
             Spacer(Modifier.height(12.dp))
-            val msg = (download as? DlState.Failed)?.message ?: "下载失败"
+            val msg = download.message
             Text("下载失败：$msg", style = MaterialTheme.typography.labelMedium, color = Palette.Rose)
             Spacer(Modifier.height(8.dp))
             GhostButton("重试", Modifier.fillMaxWidth(), Icons.Rounded.Refresh, onClick = onDownload)
@@ -806,7 +805,7 @@ private fun ModelRow(
                 "下载",
                 Modifier.fillMaxWidth(),
                 Icons.Rounded.Download,
-                enabled = !(download is DlState.Downloading),
+                enabled = download !is DlState.Downloading,
                 onClick = onDownload
             )
         }

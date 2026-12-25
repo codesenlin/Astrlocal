@@ -5,11 +5,10 @@ import android.app.PendingIntent
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.core.net.toUri
 
 /**
  * 后台保活。
@@ -75,7 +74,6 @@ object KeepAlive {
 
     /** 是否已经不受电池优化限制。 */
     fun isIgnoringBattery(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         return runCatching {
             val manager = context.getSystemService(PowerManager::class.java)
             manager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
@@ -85,9 +83,8 @@ object KeepAlive {
     /** 弹「忽略电池优化」系统对话框。国产 ROM 可能直接拒绝，此时回退到设置列表。 */
     @SuppressLint("BatteryLife")
     fun requestIgnoreBattery(context: Context): Boolean = runCatching {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-            data = Uri.parse("package:${context.packageName}")
+            data = "package:${context.packageName}".toUri()
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
@@ -105,7 +102,7 @@ object KeepAlive {
     /** 打开本应用的系统详情页 —— 自启动/后台运行权限都在那一层。 */
     fun openAppSettings(context: Context): Boolean = runCatching {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.parse("package:${context.packageName}")
+            data = "package:${context.packageName}".toUri()
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)

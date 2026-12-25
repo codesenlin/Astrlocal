@@ -3,9 +3,6 @@ package com.astrlocal.ai.core
 import android.util.Log
 import com.astrlocal.ai.core.engine.LlamaEngine
 import fi.iki.elonen.NanoHTTPD
-import fi.iki.elonen.NanoHTTPD.IHTTPSession
-import fi.iki.elonen.NanoHTTPD.Method
-import fi.iki.elonen.NanoHTTPD.Response
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,7 +46,11 @@ class ApiServer(
     }
 
     fun shutdown() {
-        runCatching { stop() }
+        // 停服务失败不应影响后续清理，异常吞掉但要显式写出来。
+        try {
+            stop()
+        } catch (_: Throwable) {
+        }
         startedAt.set(0)
         engine.log("API 服务已停止")
     }
@@ -80,9 +81,9 @@ class ApiServer(
         }
 
         return cors(
-            when {
-                uri == "/" || uri == "/index.html" -> landing()
-                uri == "/health" -> json(
+            when (uri) {
+                "/", "/index.html" -> landing()
+                "/health" -> json(
                     Response.Status.OK,
                     JSONObject()
                         .put("status", "ok")
@@ -90,9 +91,9 @@ class ApiServer(
                         .put("name", appName)
                         .put("pair", pairing?.current() != null)
                 )
-                uri == "/v1/models" -> models()
-                uri == "/v1/chat/completions" && session.method == Method.POST -> chatCompletions(session)
-                uri == "/v1/completions" && session.method == Method.POST -> completions(session)
+                "/v1/models" -> models()
+                "/v1/chat/completions" if session.method == Method.POST -> chatCompletions(session)
+                "/v1/completions" if session.method == Method.POST -> completions(session)
                 else -> json(Response.Status.NOT_FOUND, errorJson("unknown endpoint $uri", "not_found"))
             }
         )

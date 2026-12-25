@@ -67,7 +67,11 @@ class MainActivity : ComponentActivity() {
         // 用户主动退出（不是旋转/系统回收）时，把 HTTP 服务、机器人、隧道、原生上下文收干净；
         // 否则下次冷启动前那些线程还在后台挂着。
         if (isFinishing) {
-            runCatching { (application as App).container.shutdown() }
+            // 退出阶段尽力而为：任何一步抛异常都不该挡住 onDestroy。
+            try {
+                (application as App).container.shutdown()
+            } catch (_: Throwable) {
+            }
         }
         super.onDestroy()
     }

@@ -28,7 +28,7 @@ object Net {
         val req = Request.Builder().url("https://api.ipify.org").build()
         runCatching {
             ModelScope.http.newCall(req).execute().use { r ->
-                if (r.isSuccessful) r.body?.string()?.trim()?.takeIf { it.length in 7..45 } else null
+                if (r.isSuccessful) r.body.string().trim().takeIf { it.length in 7..45 } else null
             }
         }.getOrNull()
     }

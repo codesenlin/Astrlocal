@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,10 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,16 +55,17 @@ import com.astrlocal.ai.ui.components.GlassCard
 import com.astrlocal.ai.ui.components.Pill
 import com.astrlocal.ai.ui.components.PrimaryButton
 import com.astrlocal.ai.ui.components.SectionHeader
+import com.astrlocal.ai.ui.rememberClipText
 import com.astrlocal.ai.ui.theme.Palette
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun ApiScreen(container: AppContainer) {
     val settings by container.settings.state.collectAsState()
     val engine by container.engine.state.collectAsState()
     val scope = rememberCoroutineScope()
-    val clip = LocalClipboardManager.current
+    val clipText = rememberClipText()
 
     var portText by remember(settings.serverPort) { mutableStateOf(settings.serverPort.toString()) }
     var publicIp by remember { mutableStateOf<String?>(null) }
@@ -81,7 +80,7 @@ fun ApiScreen(container: AppContainer) {
     val firstKey = settings.apiKeys.firstOrNull() ?: ""
 
     fun copy(text: String, tag: String) {
-        clip.setText(AnnotatedString(text))
+        clipText(text)
         copied = tag
     }
 
@@ -104,7 +103,7 @@ fun ApiScreen(container: AppContainer) {
                             color = Palette.Text
                         )
                         Text(
-                            if (running) "端口 ${settings.serverPort} · 已处理 ${api?.requests ?: 0} 个请求"
+                            if (running) "端口 ${settings.serverPort} · 已处理 ${api.requests} 个请求"
                             else "开启后可用任意 OpenAI 客户端接入",
                             style = MaterialTheme.typography.labelMedium,
                             color = Palette.TextFaint
@@ -343,7 +342,7 @@ fun ApiScreen(container: AppContainer) {
 private fun TunnelCard(container: AppContainer) {
     val settings by container.settings.state.collectAsState()
     val tstate by container.tunnel.state.collectAsState()
-    val clip = LocalClipboardManager.current
+    val clipText = rememberClipText()
     var token by remember { mutableStateOf(settings.tunnelToken) }
     var host by remember { mutableStateOf(settings.tunnelHost) }
     var showLog by remember { mutableStateOf(false) }
@@ -398,7 +397,7 @@ private fun TunnelCard(container: AppContainer) {
                 tint = Palette.Teal,
                 copied = copiedUrl
             ) {
-                clip.setText(AnnotatedString(activeUrl))
+                clipText(activeUrl)
                 copiedUrl = true
             }
         }
@@ -568,9 +567,9 @@ private fun AddressRow(
 @Composable
 private fun PairCard(container: AppContainer) {
     val settings by container.settings.state.collectAsState()
-    val clipboard = LocalClipboardManager.current
+    val clipText = rememberClipText()
     var ticket by remember { mutableStateOf(container.pairing.current()) }
-    var secs by remember { mutableStateOf(ticket?.secondsLeft ?: 0L) }
+    var secs by remember { mutableLongStateOf(ticket?.secondsLeft ?: 0L) }
 
     LaunchedEffect(ticket?.code) {
         while (true) {
@@ -578,7 +577,7 @@ private fun PairCard(container: AppContainer) {
             ticket = cur
             secs = cur?.secondsLeft ?: 0L
             if (cur == null) break
-            delay(1000)
+            delay(1000.milliseconds)
         }
     }
 
@@ -639,7 +638,7 @@ private fun PairCard(container: AppContainer) {
             }
             if (t != null) {
                 GhostButton("复制", Modifier.width(84.dp)) {
-                    clipboard.setText(AnnotatedString(t.code))
+                    clipText(t.code)
                 }
                 GhostButton("作废", Modifier.width(84.dp)) {
                     container.pairing.revoke()

@@ -81,7 +81,7 @@ class CustomPluginStore(context: Context) {
 
     private fun load() {
         val loaded = runCatching {
-            if (!file.isFile) return@runCatching emptyList<CustomPlugin>()
+            if (!file.isFile) return@runCatching emptyList()
             val arr = JSONArray(file.readText())
             (0 until arr.length()).mapNotNull { i -> parse(arr.optJSONObject(i)) }
         }.getOrDefault(emptyList())
@@ -222,7 +222,7 @@ class PluginDesigner(private val container: AppContainer) {
                 maxTokens = 420,
                 onToken = { sb.append(it) }
             )
-            val out = if (text.isNotBlank()) text else sb.toString()
+            val out = text.ifBlank { sb.toString() }
             if (out.isNotBlank()) return out
         }
 
@@ -299,7 +299,7 @@ class PluginDesigner(private val container: AppContainer) {
             .url(url)
             .post(body.toRequestBody("application/json".toMediaType()))
             .build()
-        http.newCall(req).execute().use { it.body?.string() }
+        http.newCall(req).execute().use { it.body.string() }
     }.getOrNull()
 }
 

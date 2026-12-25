@@ -251,7 +251,7 @@ data class CronJob(
     val lastRun: Long = 0L
 ) {
     val target: String
-        get() = if (conversation.isBlank()) "未指定会话" else conversation
+        get() = conversation.ifBlank { "未指定会话" }
 }
 
 /** ------------------------------------------------------------------ storage */
@@ -402,7 +402,7 @@ class BotStore(context: Context) {
     fun pluginEnabled(id: String, default: Boolean): Boolean = _plugins.value[id] ?: default
 
     fun setPlugin(id: String, enabled: Boolean) {
-        _plugins.value = _plugins.value + (id to enabled)
+        _plugins.value += (id to enabled)
         save()
     }
 
@@ -466,7 +466,7 @@ class BotStore(context: Context) {
                         put("id", p.id); put("kind", p.kind.name); put("label", p.label)
                         put("enabled", p.enabled); put("personaId", p.personaId)
                         put("groupReply", p.groupReply); put("prefix", p.prefix); put("modelRef", p.modelRef)
-                        put("values", JSONObject().also { v -> p.values.forEach { (k, x) -> v.put(k, x) } })
+                        put("values", JSONObject().also { v -> p.values.forEach { [k, x] -> v.put(k, x) } })
                     })
                 }
             })
@@ -493,7 +493,7 @@ class BotStore(context: Context) {
                     })
                 }
             })
-            root.put("plugins", JSONObject().also { o -> _plugins.value.forEach { (k, v) -> o.put(k, v) } })
+            root.put("plugins", JSONObject().also { o -> _plugins.value.forEach { [k, v] -> o.put(k, v) } })
             file.writeText(root.toString(2))
         }
     }

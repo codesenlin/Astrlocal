@@ -15,7 +15,6 @@ internal object Llama {
     external fun nativeVersion(): String
     external fun nativeGgmlCpuCount(): Int
 
-    @Suppress("FunctionName")
     external fun nativeGenerate(
         handle: Long,
         roles: Array<String>,
@@ -31,7 +30,7 @@ internal object Llama {
 
     /** Kotlin side of the token stream; returning false aborts generation. */
     class TokenSink(private val onPiece: (String) -> Boolean) {
-        @Suppress("unused", "FunctionName")
+        @Suppress("unused")
         fun onToken(piece: String): Boolean = onPiece(piece)
     }
 }

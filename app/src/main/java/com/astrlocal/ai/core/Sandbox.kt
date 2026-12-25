@@ -1,9 +1,10 @@
 package com.astrlocal.ai.core
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import androidx.core.net.toUri
 
 /**
  * 「Linux 沙箱」这一层到底能不能自己做？
@@ -12,7 +13,7 @@ import android.net.Uri
  *  - 直接把 proot + Debian rootfs 塞进 APK：Android 10 起，targetSdk ≥ 29 的应用，
  *    数据目录是 noexec 挂载的，rootfs 里的 `/bin/bash` 根本 exec 不起来（返回 EACCES）。
  *    Termux 能用是因为它把 targetSdk 停在 28，我们不打算为了这个把整个 App 降级。
- *  - 自带 CPython：已改用 Chaquopy（16.0.0）把 libpython3.12.so 打进 APK，进程内跑，见 core/py/PyRuntime.kt；
+ *  - 自带 CPython：已改用 Chaquopy（17.2.0）把 libpython3.11.so 打进 APK（四 ABI），进程内跑，见 core/py/PyRuntime.kt；
  *
  * 所以这里做的是「把 Termux 当成官方允许的外挂沙箱」：用户自己决定装不装、开不开，
  * 我们用 RUN_COMMAND 把命令递进去，界面留在 Termux 里 —— 它本来就是完整的 Linux
@@ -54,10 +55,12 @@ object Sandbox {
     }
 
     fun openUrl(context: Context, url: String) {
-        runCatching {
+        try {
             context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
+        } catch (_: Throwable) {
+            // 系统里没有能处理该链接的 Activity 时静默忽略
         }
     }
 
@@ -71,6 +74,9 @@ object Sandbox {
      *
      * 返回 false 说明这三个条件至少缺一个，调用方要把原因说清楚。
      */
+    // Termux 的 RUN_COMMAND 协议要求传 Termux 自己的 /data/data/com.termux/... 路径，
+    // 与本应用的数据目录无关，SdCardPath 这条按设计豁免。
+    @SuppressLint("SdCardPath")
     fun run(context: Context, command: String, background: Boolean = false): Boolean {
         if (!isInstalled(context)) return false
         val intent = Intent("com.termux.RUN_COMMAND").apply {

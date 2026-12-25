@@ -2,7 +2,6 @@ package com.astrlocal.ai.ui.components
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -19,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import com.astrlocal.ai.ui.theme.Palette
 
 /** 用 B 站 App 打开用户主页；没装 B 站就退回浏览器 */
@@ -31,7 +31,7 @@ object BiliLink {
         )
         for (uri in candidates) {
             val launched = runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                val intent = Intent(Intent.ACTION_VIEW, uri.toUri())
                 context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }.isSuccess
             if (launched) return

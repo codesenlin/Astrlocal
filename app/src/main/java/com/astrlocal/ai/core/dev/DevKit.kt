@@ -37,7 +37,7 @@ object DevKit {
         val started = System.currentTimeMillis()
         if (command.isBlank()) return@withContext RunResult(-1, "命令为空", 0)
         val out = StringBuilder()
-        var code = -1
+        var code: Int
         var proc: Process? = null
         try {
             val builder = ProcessBuilder("/system/bin/sh", "-c", command)
@@ -60,7 +60,7 @@ object DevKit {
                     -1
                 }
                 if (n <= 0) break
-                out.append(buf, 0, n)
+                out.appendRange(buf, 0, n)
                 if (out.length > 20_000) {
                     out.append("\n…（输出已截断）")
                     break
@@ -127,7 +127,7 @@ object DevKit {
                     repositories { google(); mavenCentral(); gradlePluginPortal() }
                 }
                 dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-                rootProject.name = "${if (safe.isBlank()) "MyApp" else safe}"
+                rootProject.name = "${safe.ifBlank { "MyApp" }}"
                 include(":app")
             """.trimIndent(),
             "build.gradle.kts" to """
@@ -171,7 +171,7 @@ object DevKit {
             "app/src/main/AndroidManifest.xml" to """
                 <?xml version="1.0" encoding="utf-8"?>
                 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-                    <application android:label="${if (safe.isBlank()) "MyApp" else safe}" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+                    <application android:label="${safe.ifBlank { "MyApp" }}" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
                         <activity android:name=".MainActivity" android:exported="true">
                             <intent-filter>
                                 <action android:name="android.intent.action.MAIN" />
@@ -209,7 +209,7 @@ object DevKit {
     /** 把工程骨架写到目录里，返回写入的文件数。 */
     suspend fun writeProject(dir: File, files: Map<String, String>): Int = withContext(Dispatchers.IO) {
         var n = 0
-        files.forEach { (path, content) ->
+        files.forEach { [path, content] ->
             val f = File(dir, path)
             f.parentFile?.mkdirs()
             runCatching {

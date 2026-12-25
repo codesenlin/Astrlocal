@@ -12,9 +12,9 @@ package com.astrlocal.ai.core
 object Think {
 
     // 标签用拼接生成，避免源码里出现容易被工具误处理的字面量
-    private val LT = "<"
-    private val GT = ">"
-    private val SLASH = "/"
+    private const val LT = "<"
+    private const val GT = ">"
+    private const val SLASH = "/"
 
     val OPEN_THINK = LT + "think" + GT
     val CLOSE_THINK = LT + SLASH + "think" + GT
@@ -42,7 +42,7 @@ object Think {
         var startTag = ""
         for (tag in START_TAGS) {
             val i = lower.indexOf(tag)
-            if (i >= 0 && (startIdx < 0 || i < startIdx)) {
+            if (i >= 0 && (startIdx !in 0..i)) {
                 startIdx = i
                 startTag = tag
             }
@@ -54,7 +54,7 @@ object Think {
         var endTag = ""
         for (tag in END_TAGS) {
             val i = lower.indexOf(tag, bodyStart)
-            if (i >= 0 && (endIdx < 0 || i < endIdx)) {
+            if (i >= 0 && (endIdx !in 0..i)) {
                 endIdx = i
                 endTag = tag
             }

@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * QQ 开放平台官方机器人（QQ 群 / C2C 私聊），QQ Bot API v2。
@@ -101,7 +102,7 @@ class QQOfficialPlatform(
         if (counters.isEmpty()) {
             appendLine("  （还没有收到任何事件）")
         } else {
-            counters.entries.sortedByDescending { it.value }.forEach { (k, v) -> appendLine("  $k × $v") }
+            counters.entries.sortedByDescending { it.value }.forEach { [k, v] -> appendLine("  $k × $v") }
         }
         append("提示：在群里 @ 机器人发一句，然后点「刷新诊断」。")
         append("如果 GROUP_AT_MESSAGE_CREATE 计数为 0，说明平台根本没推消息过来，")
@@ -201,7 +202,7 @@ class QQOfficialPlatform(
         val s = scopeRef ?: return
         // 挂到 connectJob 上：stop() 时能一起取消，不留孤儿重连协程
         connectJob = s.launch(Dispatchers.IO) {
-            delay(backoffMs)
+            delay(backoffMs.milliseconds)
             suppressClose = false
             if (running) openConnection()
         }
@@ -255,10 +256,10 @@ class QQOfficialPlatform(
         val s = scopeRef ?: return
         heartbeatJob = s.launch(Dispatchers.IO) {
             while (isActive && running) {
-                delay(intervalMs)
+                delay(intervalMs.milliseconds)
                 val ok = runCatching {
                     val seq = lastSeq
-                    val d: Any = if (seq == null) JSONObject.NULL else seq
+                    val d: Any = seq ?: JSONObject.NULL
                     ws.send(JSONObject().put("op", OP_HEARTBEAT).put("d", d).toString())
                 }.getOrDefault(false)
                 if (!ok) break
@@ -472,9 +473,9 @@ class QQOfficialPlatform(
                 updateDetail("发送失败：无法解析会话 $conversationId")
                 return@withContext false
             }
-            val (kind, id) = target
+            val [kind, id] = target
             val isGroup = kind == "groups"
-            var content = text.trim().take(1500)
+            val content = text.trim().take(1500)
             if (content.isEmpty()) {
                 updateDetail("发送失败：内容为空")
                 return@withContext false
@@ -492,14 +493,14 @@ class QQOfficialPlatform(
                 val ref = passive[conversationId]
                 val passiveFresh = ref != null && System.currentTimeMillis() - ref.at < 4 * 60_000L
                 // 第 1 轮用被动回复；之后的重试一律转主动消息（被动额度可能已用完）
-                val usePassive = round == 1 && passiveFresh && ref!!.msgId.isNotBlank()
+                val usePassive = round == 1 && passiveFresh && ref.msgId.isNotBlank()
                 val body = JSONObject().apply {
                     val bodyText = if (stripUrls) stripUrls(content) else content
                     // QQ 群文本消息对结尾换行更宽容（官方 SDK 失败重试时也会补 \n）
                     put("content", if (isGroup && !bodyText.endsWith("\n")) bodyText + "\n" else bodyText)
                     put("msg_type", 0)
                     if (usePassive) {
-                        put("msg_id", ref!!.msgId)
+                        put("msg_id", ref.msgId)
                         put("msg_seq", ref.seq.incrementAndGet())
                     } else {
                         put("msg_seq", (System.currentTimeMillis() % 100_000L).toInt() + 1)
@@ -519,7 +520,7 @@ class QQOfficialPlatform(
                             trace("发送成功 $kind/${id.take(8)}… ${if (usePassive) "被动" else "主动"}")
                             return@withContext true
                         }
-                        val raw = resp.body?.string().orEmpty()
+                        val raw = resp.body.string()
                         val code = runCatching { JSONObject(raw).optInt("code", 0) }.getOrDefault(0)
                         trace("发送失败 HTTP ${resp.code} code=$code $kind/${id.take(8)}…")
                         when {
@@ -785,7 +786,7 @@ class QQOfficialPlatform(
                     .post(body.toString().toRequestBody(JSON_MEDIA))
                     .build()
                 http.newCall(req).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty()
+                    val text = resp.body.string()
                     if (!resp.isSuccessful) {
                         throw IllegalStateException("HTTP ${resp.code}: ${text.take(200)}")
                     }
@@ -859,7 +860,7 @@ class QQOfficialPlatform(
             .get()
             .build()
         http.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
+            val text = resp.body.string()
             if (!resp.isSuccessful) {
                 throw IllegalStateException("获取网关失败 HTTP ${resp.code}: ${text.take(200)}")
             }
@@ -884,7 +885,7 @@ class QQOfficialPlatform(
     suspend fun testSend(conversationId: String, text: String): String = withContext(Dispatchers.IO) {
         val target = parseTarget(conversationId.trim())
             ?: return@withContext "会话 ID 格式不对，应该是 qq:group:xxx 或 qq:c2c:xxx"
-        val (kind, id) = target
+        val [kind, id] = target
         try {
             val token = ensureToken()
             val ref = passive[conversationId.trim()]
@@ -905,7 +906,7 @@ class QQOfficialPlatform(
                 .post(body.toString().toRequestBody(JSON_MEDIA))
                 .build()
             http.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
+                val raw = resp.body.string()
                 val passiveNote = if (ref != null) "（带 msg_id 的被动回复）" else "（不含 msg_id，属主动消息）"
                 "HTTP ${resp.code} $passiveNote\n$raw".trim()
             }

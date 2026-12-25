@@ -366,9 +366,9 @@ class RemoteClient(private val http: OkHttpClient = DEFAULT) {
     suspend fun models(ep: RemoteEndpoint): List<String> = withContext(Dispatchers.IO) {
         try {
             listHttp.newCall(get(ep, "/models")).execute().use { resp ->
-                if (!resp.isSuccessful) return@use emptyList<String>()
+                if (!resp.isSuccessful) return@use emptyList()
                 // 2xx 但没有 data 数组（有的服务回 html 或空对象）→ 当作没有模型，不报错
-                RemoteDiscovery.parseModels(resp.body?.string().orEmpty())
+                RemoteDiscovery.parseModels(resp.body.string())
             }
         } catch (c: CancellationException) {
             throw c
@@ -391,7 +391,7 @@ class RemoteClient(private val http: OkHttpClient = DEFAULT) {
                 "messages",
                 JSONArray().apply {
                     put(JSONObject().put("role", "system").put("content", systemPrompt))
-                    messages.forEachIndexed { i, (role, content) ->
+                    messages.forEachIndexed { i, [role, content] ->
                         val last = i == messages.lastIndex
                         if (last && imageDataUrl != null && role == "user") {
                             // 图文混排：一段文字 + 一张图
@@ -424,8 +424,7 @@ class RemoteClient(private val http: OkHttpClient = DEFAULT) {
             if (!resp.isSuccessful) {
                 throw IllegalStateException("HTTP ${resp.code}: ${errorSnippet(resp)}")
             }
-            val source = resp.body?.source()
-                ?: throw IllegalStateException("HTTP ${resp.code}: empty body")
+            val source = resp.body.source()
             val out = StringBuilder()
 
             while (true) {
@@ -485,7 +484,7 @@ class RemoteClient(private val http: OkHttpClient = DEFAULT) {
 
     /** 错误响应最多留 300 字，别把整页 html 塞进异常消息。 */
     private fun errorSnippet(resp: Response): String {
-        val src = runCatching { resp.body?.source() }.getOrNull() ?: return ""
+        val src = runCatching { resp.body.source() }.getOrNull() ?: return ""
         // peek 先试着读满 300 字节；响应更短会抛 EOF，那时再整段读一次（peek 没消费源）
         val text = runCatching { src.peek().readUtf8(300L) }
             .getOrElse { runCatching { src.readUtf8() }.getOrNull().orEmpty() }

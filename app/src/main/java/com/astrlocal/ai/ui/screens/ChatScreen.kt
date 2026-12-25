@@ -2,9 +2,9 @@ package com.astrlocal.ai.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -15,7 +15,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -46,13 +46,11 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Psychology
@@ -63,15 +61,14 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -90,9 +87,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,10 +110,12 @@ import com.astrlocal.ai.core.vision.Ocr
 import com.astrlocal.ai.core.vision.Vision
 import com.astrlocal.ai.ui.components.Dot
 import com.astrlocal.ai.ui.components.Pill
+import com.astrlocal.ai.ui.rememberClipText
 import com.astrlocal.ai.ui.theme.Palette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun ChatScreen(
@@ -170,7 +167,7 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipText = rememberClipText()
     val agentSteps by container.agent.steps.collectAsState()
     val agentRunning by container.agent.running.collectAsState()
     val agentStatus by container.agent.status.collectAsState()
@@ -304,7 +301,7 @@ fun ChatScreen(
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(sending) {
         while (sending) {
-            delay(500)
+            delay(500.milliseconds)
             tick++
         }
     }
@@ -488,7 +485,7 @@ fun ChatScreen(
 
         Box(Modifier.weight(1f)) {
             if (messages.isEmpty() && !sending) {
-                EmptyChat(engineLoaded = ready, modelTitle = if (remote != null) remote.label else engine.modelTitle) { input = it }
+                EmptyChat(engineLoaded = ready, modelTitle = remote?.label ?: engine.modelTitle) { input = it }
             } else {
                 LazyColumn(
                     state = listState,
@@ -507,7 +504,7 @@ fun ChatScreen(
                                     "刷新" -> container.chats.rerun(m.id)
                                     "复制" -> {
                                         // 复制正文，不带上思考块
-                                        clipboard.setText(AnnotatedString(Think.strip(m.content)))
+                                        clipText(Think.strip(m.content))
                                         Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
                                     }
                                 }
@@ -659,11 +656,13 @@ fun ChatScreen(
             confirmButton = {
                 TextButton(onClick = {
                     needAccess = false
-                    runCatching {
+                    try {
                         context.startActivity(
                             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
+                    } catch (_: Throwable) {
+                        // 某些 ROM 没有这个设置页，打不开就算了
                     }
                 }) { Text("去开启") }
             },

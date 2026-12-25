@@ -27,6 +27,7 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 
 data class LanPeer(
     val name: String,       // 对端显示名，例如 "AstrLocal · 192.168.1.5"
@@ -74,11 +75,10 @@ class LanDiscovery(private val context: Context) {
         // 端口或名字变了就先把旧的撤掉，否则局域网里会残留一条指向旧端口的记录
         stopAdvertise()
 
-        val mdnsPort = port
         val info = NsdServiceInfo().apply {
             serviceName = name.ifBlank { DEFAULT_SERVICE_NAME }  // 空名字会让系统抛 IllegalArgumentException
             serviceType = SERVICE_TYPE                            // 注意：注册用的类型不带结尾的点
-            this.port = mdnsPort
+            this.port = port
         }
 
         val listener = object : NsdManager.RegistrationListener {
@@ -135,8 +135,8 @@ class LanDiscovery(private val context: Context) {
      * 找到的服务按 host:port 去重；等待 [timeoutMs] 后停止搜索并返回，失败返回空列表。
      */
     suspend fun browse(timeoutMs: Long = 6000): List<LanPeer> = withContext(Dispatchers.IO) {
-        val nsd = nsdManager ?: return@withContext emptyList<LanPeer>()
-        if (timeoutMs <= 0L) return@withContext emptyList<LanPeer>()
+        val nsd = nsdManager ?: return@withContext emptyList()
+        if (timeoutMs <= 0L) return@withContext emptyList()
 
         // 发现回调在 NsdManager 自己的线程上；用 Channel 把「发现」和「逐个 resolve」解耦，
         // 保证 resolve 永远是串行的。
@@ -176,7 +176,7 @@ class LanDiscovery(private val context: Context) {
         }.isSuccess
         if (!started) {
             found.close()
-            return@withContext emptyList<LanPeer>()
+            return@withContext emptyList()
         }
 
         // 串行消费：一次只 resolve 一个，resolve 完稍等一下再取下一个
@@ -191,12 +191,12 @@ class LanDiscovery(private val context: Context) {
                     val key = "${peer.host}:${peer.port}"
                     if (key !in peers) peers[key] = peer
                 }
-                delay(RESOLVE_GAP_MS)   // 给底层一点收尾时间，避免下一次 resolve 撞 "already in progress"
+                delay(RESOLVE_GAP_MS.milliseconds)   // 给底层一点收尾时间，避免下一次 resolve 撞 "already in progress"
             }
         }
 
         try {
-            delay(timeoutMs)   // 搜索窗口：这段时间内发现的服务都会陆续被 resolve
+            delay(timeoutMs.milliseconds)   // 搜索窗口：这段时间内发现的服务都会陆续被 resolve
         } finally {
             // 无论正常结束还是被取消，都必须把 discovery 关掉，否则会一直占着 mDNS
             withContext(NonCancellable) {
@@ -204,7 +204,7 @@ class LanDiscovery(private val context: Context) {
                 found.close()
                 // 等 consumer 收尾（它自己很快会结束队列循环）；卡在 resolve 上就直接取消，再等它真正退出，
                 // 避免在它写 map 的同时去读
-                if (withTimeoutOrNull(1000) { consumer.join() } == null) {
+                if (withTimeoutOrNull(1000.milliseconds) { consumer.join() } == null) {
                     consumer.cancel()
                     consumer.join()
                 }
@@ -221,8 +221,8 @@ class LanDiscovery(private val context: Context) {
     @Suppress("DEPRECATION")   // NsdServiceInfo.host / resolveService 在新系统上被标记废弃，但仍可用且行为一致
     private suspend fun resolveOne(nsd: NsdManager, info: NsdServiceInfo): LanPeer? =
         resolveLock.withLock {
-            withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
-                suspendCancellableCoroutine<LanPeer?> { cont ->
+            withTimeoutOrNull(RESOLVE_TIMEOUT_MS.milliseconds) {
+                suspendCancellableCoroutine { cont ->
                     val listener = object : NsdManager.ResolveListener {
                         override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                             // 单个解析失败（对端刚下线等）按「没找到」处理，不影响其它条目
@@ -270,16 +270,16 @@ class LanDiscovery(private val context: Context) {
             val local = localIpv4()
             if (local == null) {
                 Log.w(TAG, "找不到本机 IPv4，跳过网段扫描")
-                return@withContext emptyList<LanPeer>()
+                return@withContext emptyList()
             }
             val prefix = local.substringBeforeLast('.', "")
-            if (prefix.isEmpty()) return@withContext emptyList<LanPeer>()
+            if (prefix.isEmpty()) return@withContext emptyList()
 
             val client = probeClient
             val permits = Semaphore(SCAN_CONCURRENCY)
             val peers = ConcurrentLinkedQueue<LanPeer>()
 
-            val finishedInTime = withTimeoutOrNull(timeoutMs + SCAN_SLACK_MS) {
+            val finishedInTime = withTimeoutOrNull((timeoutMs + SCAN_SLACK_MS).milliseconds) {
                 coroutineScope {
                     (1..254).map { last ->
                         async {
@@ -311,7 +311,7 @@ class LanDiscovery(private val context: Context) {
 
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body.string()
             if (body.isBlank()) return null
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
 

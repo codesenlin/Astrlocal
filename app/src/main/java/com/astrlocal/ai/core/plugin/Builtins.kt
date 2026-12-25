@@ -212,7 +212,7 @@ object BlenderScript {
                 continue
             }
             val lower = t.lowercase()
-            val hit = shapeWords.firstOrNull { (words, _) -> words.any { lower.contains(it) } }
+            val hit = shapeWords.firstOrNull { [words, _] -> words.any { lower.contains(it) } }
             if (hit != null) shapes += hit.second
         }
         if (shapes.isEmpty()) shapes += "cube"

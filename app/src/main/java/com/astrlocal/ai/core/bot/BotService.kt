@@ -43,11 +43,7 @@ class BotService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, BotService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         fun stop(context: Context) {
@@ -87,8 +83,16 @@ class BotService : Service() {
         }
         runCatching {
             if (wifiLock == null) {
-                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "astr:wifi")?.apply {
+                val wm = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+                // WIFI_MODE_FULL_HIGH_PERF 从 API 29 起被 WIFI_MODE_FULL_LOW_LATENCY 取代；
+                // 低版本没有新常量，只能继续用旧的，所以这里按版本分支并局部压掉告警。
+                @Suppress("DEPRECATION")
+                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(lockMode, "astr:wifi")?.apply {
                     setReferenceCounted(false)
                     acquire()
                 }
@@ -222,7 +226,6 @@ class BotService : Service() {
     }
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val mgr = getSystemService(NotificationManager::class.java)
         if (mgr.getNotificationChannel(CHANNEL) != null) return
         val channel = NotificationChannel(CHANNEL, "机器人常驻", NotificationManager.IMPORTANCE_LOW).apply {
@@ -238,12 +241,8 @@ class BotService : Service() {
             Intent(this, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP) },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val builder =
             Notification.Builder(this, CHANNEL)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
         return builder
             .setContentTitle("AstrLocal 机器人运行中")
             .setContentText("$platforms 个消息平台在线 · 本地模型应答")

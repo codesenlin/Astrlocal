@@ -8,11 +8,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +38,8 @@ import com.astrlocal.ai.ui.components.PrimaryButton
 import com.astrlocal.ai.ui.theme.Palette
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import com.astrlocal.ai.ui.rememberClipText
+import androidx.compose.runtime.collectAsState
 
 /**
  * QQ 官方机器人的「群管理」面板。
@@ -89,7 +91,7 @@ fun QqGroupPanel(container: AppContainer, cfg: PlatformConfig, onDismiss: () -> 
                 Spacer(Modifier.width(8.dp))
                 Text("QQ 群管理", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
                 Spacer(Modifier.weight(1f))
-                Pill(if (platform?.state?.value?.phase?.name == "ONLINE") "已连接" else "未连接", Palette.Teal)
+                Pill(if (platform?.state?.collectAsState()?.value?.phase?.name == "ONLINE") "已连接" else "未连接", Palette.Teal)
                 Spacer(Modifier.width(8.dp))
                 Text("关闭", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.clickable { onDismiss() })
@@ -180,7 +182,7 @@ fun QqGroupPanel(container: AppContainer, cfg: PlatformConfig, onDismiss: () -> 
                 Text("还没有成员列表。填好群 openid 后点「拉取成员」。", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
             } else {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
-                    items(members, key = { it.first }) { (openid, nick) ->
+                    items(members, key = { it.first }) { [openid, nick] ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(nick.ifBlank { "（无昵称）" }, style = MaterialTheme.typography.bodySmall, color = Palette.Text)
@@ -189,11 +191,11 @@ fun QqGroupPanel(container: AppContainer, cfg: PlatformConfig, onDismiss: () -> 
                             IconButton(
                                 enabled = settings.qqAdminMute && !busy,
                                 onClick = { run("禁言") { platform?.muteMember(group, openid, 600) ?: QqGroupAdmin.AdminResult(false, "平台还没启动") } }
-                            ) { Icon(Icons.Rounded.VolumeOff, "禁言10分钟", Modifier.size(18.dp), tint = if (settings.qqAdminMute) Palette.Amber else Palette.TextFaint) }
+                            ) { Icon(Icons.AutoMirrored.Rounded.VolumeOff, "禁言10分钟", Modifier.size(18.dp), tint = if (settings.qqAdminMute) Palette.Amber else Palette.TextFaint) }
                             IconButton(
                                 enabled = settings.qqAdminMute && !busy,
                                 onClick = { run("解禁") { platform?.unmuteMember(group, openid) ?: QqGroupAdmin.AdminResult(false, "平台还没启动") } }
-                            ) { Icon(Icons.Rounded.VolumeUp, "解除禁言", Modifier.size(18.dp), tint = if (settings.qqAdminMute) Palette.Teal else Palette.TextFaint) }
+                            ) { Icon(Icons.AutoMirrored.Rounded.VolumeUp, "解除禁言", Modifier.size(18.dp), tint = if (settings.qqAdminMute) Palette.Teal else Palette.TextFaint) }
                             IconButton(
                                 enabled = settings.qqAdminBlacklist && !busy,
                                 onClick = { run("拉黑") { platform?.setBlacklist(group, openid, true) ?: QqGroupAdmin.AdminResult(false, "平台还没启动") } }
@@ -272,7 +274,7 @@ fun QqTraceDialog(container: AppContainer, cfg: PlatformConfig, onDismiss: () ->
                 item {
                     // ---- 诊断报告 ----
                     val report = remember { mutableStateOf(platform?.report() ?: "机器人未运行") }
-                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    val clipText = rememberClipText()
                     val ctx = androidx.compose.ui.platform.LocalContext.current
                     val scope = rememberCoroutineScope()
                     val testText = remember { mutableStateOf("这是一条来自 AstrLocal 的测试消息") }
@@ -293,7 +295,7 @@ fun QqTraceDialog(container: AppContainer, cfg: PlatformConfig, onDismiss: () ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GhostButton("刷新诊断", Modifier.weight(1f)) { report.value = platform?.report() ?: "机器人未运行" }
                         GhostButton("复制全部", Modifier.weight(1f)) {
-                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(report.value + "\n\n" + trace.joinToString("\n")))
+                            clipText(report.value + "\n\n" + trace.joinToString("\n"))
                             android.widget.Toast.makeText(ctx, "诊断信息已复制", android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }

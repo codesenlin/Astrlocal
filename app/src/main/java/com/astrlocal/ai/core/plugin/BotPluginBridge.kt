@@ -23,7 +23,7 @@ class BotPluginBridge(private val container: AppContainer) {
      * 回复正文。
      *
      * 按钮不在这里拼 —— 由平台决定怎么呈现：Telegram 画 inline keyboard，
-     * QQ / OneBot 这类只能发文字的平台，由 [BotPlatform.sendWithButtons] 的默认实现补一行提示。
+     * QQ / OneBot 这类只能发文字的平台，由 [com.astrlocal.ai.core.bot.BotPlatform.sendWithButtons] 的默认实现补一行提示。
      */
     fun render(result: PluginResult): String = result.text
 

@@ -202,9 +202,9 @@ abstract class HttpInboundPlatform(
     ): HttpReply? = withContext(Dispatchers.IO) {
         runCatching {
             val builder = Request.Builder().url(url).post(payload.toRequestBody(HTTP_JSON))
-            for ((k, v) in headers) builder.header(k, v)
+            for ([k, v] in headers) builder.header(k, v)
             http.newCall(builder.build()).execute().use { resp ->
-                HttpReply(resp.code, resp.body?.string().orEmpty())
+                HttpReply(resp.code, resp.body.string())
             }
         }.getOrNull()
     }
@@ -358,7 +358,7 @@ class SlackPlatform(config: PlatformConfig, http: OkHttpClient) : HttpInboundPla
             val root = JSONObject(body)
             if (root.optText("type") == "url_verification") {
                 val challenge = root.optText("challenge")
-                return if (challenge.isBlank()) null else challenge
+                return challenge.ifBlank { null }
             }
             if (!verifySignature(body, headers)) return null
 

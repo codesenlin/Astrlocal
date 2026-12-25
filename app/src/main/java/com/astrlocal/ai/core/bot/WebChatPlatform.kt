@@ -11,6 +11,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * 内置网页聊天（对标 AstrBot 的 webchat 适配器）。
@@ -44,7 +45,7 @@ class WebChatPlatform(override val config: PlatformConfig) : BotPlatform {
         janitor?.cancel()
         janitor = scope.launch(Dispatchers.IO) {
             while (isActive) {
-                delay(PRUNE_INTERVAL_MS)
+                delay(PRUNE_INTERVAL_MS.milliseconds)
                 prune()
             }
         }
@@ -89,8 +90,8 @@ class WebChatPlatform(override val config: PlatformConfig) : BotPlatform {
 
     private fun prune() {
         val cutoff = System.currentTimeMillis() - IDLE_LIMIT_MS
-        for (entry in conversations.entries) {
-            if (entry.value.lastSeen < cutoff) conversations.remove(entry.key, entry.value)
+        for ((key, value) in conversations) {
+            if (value.lastSeen < cutoff) conversations.remove(key, value)
         }
     }
 

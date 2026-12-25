@@ -23,12 +23,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.astrlocal.ai.core.AppContainer
 import com.astrlocal.ai.core.plugin.BlenderScript
 import com.astrlocal.ai.core.plugin.BuiltinKind
@@ -38,6 +35,7 @@ import com.astrlocal.ai.ui.components.DividerLine
 import com.astrlocal.ai.ui.components.GlassCard
 import com.astrlocal.ai.ui.components.Pill
 import com.astrlocal.ai.ui.components.SectionHeader
+import com.astrlocal.ai.ui.rememberClipText
 import com.astrlocal.ai.ui.theme.Palette
 import kotlin.math.roundToInt
 
@@ -222,10 +220,10 @@ fun BuiltinPluginsSection(container: AppContainer) {
 
 @Composable
 private fun CopyHint(label: String, text: String) {
-    val clipboard = LocalClipboardManager.current
+    val clipText = rememberClipText()
     val context = LocalContext.current
     TextButton(onClick = {
-        clipboard.setText(AnnotatedString(text))
+        clipText(text)
         Toast.makeText(context, "已复制：$text", Toast.LENGTH_SHORT).show()
     }) { Text(label, style = MaterialTheme.typography.labelMedium, color = Palette.Teal) }
 }

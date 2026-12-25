@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Glue between the chat UI and the engine: appends messages, streams tokens, records stats.
@@ -136,7 +137,7 @@ class ChatController(private val container: AppContainer) {
             if (cfg.webSearchEnabled) {
                 _note.value = "正在联网搜索…"
                 // 卡死也要有个上限：最多等 14 秒，超了就当没搜到，别让「正在联网搜索…」一直挂着
-                val hits = withTimeoutOrNull(14_000) {
+                val hits = withTimeoutOrNull(14_000.milliseconds) {
                     runCatching {
                         container.web.search(body, container.searchConfig(), 4)
                     }.getOrDefault(emptyList())
@@ -192,7 +193,7 @@ class ChatController(private val container: AppContainer) {
             fun onPiece(piece: String) {
                 if (piece.isEmpty()) return
                 pieces++
-                _streaming.value = _streaming.value + piece
+                _streaming.value += piece
                 if (!thought && Think.thinkFinished(_streaming.value)) {
                     thought = true
                     thinkEndAt = System.currentTimeMillis()
@@ -212,11 +213,11 @@ class ChatController(private val container: AppContainer) {
                         imageDataUrl = imageDataUrl
                     )
                 } else {
-                    val (text2, _) = container.engine.generate(workHistory, tuned) { onPiece(it) }
+                    val [text2, _] = container.engine.generate(workHistory, tuned) { onPiece(it) }
                     reply = text2
                 }
 
-                val finalText = if (reply.isNotBlank()) reply else _streaming.value
+                val finalText = reply.ifBlank { _streaming.value }
                 val meta = buildString {
                     if (imageDataUrl != null) append("看图 · ")
                     if (whale) append("鲸鲸 · ")

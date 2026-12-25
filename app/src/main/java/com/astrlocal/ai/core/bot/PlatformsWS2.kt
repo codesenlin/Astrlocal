@@ -22,6 +22,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Platform adapters, second wave: KOOK (开黑啦), Satori, Misskey.
@@ -137,7 +138,7 @@ class KookPlatform(
                         break
                     }
 
-                    delay(RECONNECT_MS)
+                    delay(RECONNECT_MS.milliseconds)
                     if (!running || !isActive || gen != generation) break
                     _state.value = PlatformState(Phase.STARTING, "重连中")
                 }
@@ -196,7 +197,7 @@ class KookPlatform(
 
         heartbeat = scopeRef?.launch(Dispatchers.IO) {
             while (isActive) {
-                delay(30_000)
+                delay(30_000.milliseconds)
                 if (socket !== ws) break
                 val ok = ws.send(JSONObject().put("s", 2).put("sn", lastSn).toString())
                 if (!ok) break
@@ -220,7 +221,7 @@ class KookPlatform(
             .get()
             .build()
         http.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body.string()
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
             val root = JSONObject(body)
             if (root.optInt("code", 0) != 0) {
@@ -305,8 +306,7 @@ class KookPlatform(
     }
 
     override suspend fun send(conversationId: String, text: String): Boolean {
-        if (token.isBlank()) return false
-        return try {
+        return token.isNotBlank() && try {
             val raw = conversationId.trim()
             val direct = raw.startsWith("kook:dm:")
             val target = when {
@@ -329,12 +329,8 @@ class KookPlatform(
                         .post(payload.toString().toRequestBody(WS2_JSON))
                         .build()
                     http.newCall(req).execute().use { resp ->
-                        val body = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful) {
-                            false
-                        } else {
-                            runCatching { JSONObject(body).optInt("code", 0) == 0 }.getOrDefault(false)
-                        }
+                        val body = resp.body.string()
+                        resp.isSuccessful && runCatching { JSONObject(body).optInt("code", 0) == 0 }.getOrDefault(false)
                     }
                 }
             }
@@ -410,7 +406,7 @@ class SatoriPlatform(
                         break
                     }
 
-                    delay(RECONNECT_MS)
+                    delay(RECONNECT_MS.milliseconds)
                     if (!running || !isActive || gen != generation) break
                     _state.value = PlatformState(Phase.STARTING, "重连中")
                 }
@@ -468,7 +464,7 @@ class SatoriPlatform(
 
         heartbeat = scopeRef?.launch(Dispatchers.IO) {
             while (isActive) {
-                delay(10_000)
+                delay(10_000.milliseconds)
                 if (socket !== ws) break
                 ws.send("{\"op\":1}")
                 if (System.currentTimeMillis() - lastEventAt > 60_000L) {
@@ -571,7 +567,7 @@ class SatoriPlatform(
             val element = elements.optJSONObject(i) ?: continue
             if (element.str("type") != "text") continue
             val attrs = element.optJSONObject("attrs")
-            sb.append(if (attrs == null) "" else attrs.str("text"))
+            sb.append(attrs?.str("text") ?: "")
         }
         return sb.toString().trim()
     }
@@ -588,8 +584,7 @@ class SatoriPlatform(
     }
 
     override suspend fun send(conversationId: String, text: String): Boolean {
-        if (apiBase().isBlank()) return false
-        return try {
+        return apiBase().isNotBlank() && try {
             val channel = conversationId.trim().removePrefix("satori:").trim()
             if (channel.isBlank()) {
                 false
@@ -686,11 +681,11 @@ class MisskeyPlatform(
                             running = false
                             break
                         }
-                        delay(RECONNECT_MS)
+                        delay(RECONNECT_MS.milliseconds)
                         continue
                     }
                     if (!running || !isActive || gen != generation) break
-                    delay(15_000)
+                    delay(15_000.milliseconds)
                 }
             } finally {
                 if (gen == generation && running) {
@@ -711,7 +706,7 @@ class MisskeyPlatform(
                 .build()
             http.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    val body = resp.body?.string().orEmpty()
+                    val body = resp.body.string()
                     id = runCatching { JSONObject(body).str("id") }.getOrDefault("")
                 }
             }
@@ -728,7 +723,7 @@ class MisskeyPlatform(
             .post(payload.toString().toRequestBody(WS2_JSON))
             .build()
         http.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body.string()
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
             if (body.trimStart().startsWith("{")) {
                 val message = runCatching {
@@ -750,10 +745,10 @@ class MisskeyPlatform(
         if (now - lastPrune > 60_000L) {
             lastPrune = now
             val stale = ArrayList<String>()
-            for ((key, at) in seen) {
+            for ([key, at] in seen) {
                 if (now - at > 600_000L) stale.add(key)
             }
-            if (stale.isNotEmpty()) seen.keys.removeAll(stale)
+            if (stale.isNotEmpty()) seen.keys.removeAll(stale.toSet())
         }
         return seen.putIfAbsent(id, now) == null
     }
@@ -803,8 +798,7 @@ class MisskeyPlatform(
     }
 
     override suspend fun send(conversationId: String, text: String): Boolean {
-        if (hostBase().isBlank() || token.isBlank()) return false
-        return try {
+        return !(hostBase().isBlank() || token.isBlank()) && try {
             val raw = conversationId.trim()
             val noteId = if (raw.startsWith("misskey:")) raw.removePrefix("misskey:") else raw
             val payload = JSONObject().put("i", token).put("text", text.take(3000))
@@ -815,7 +809,7 @@ class MisskeyPlatform(
                     .post(payload.toString().toRequestBody(WS2_JSON))
                     .build()
                 http.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
+                    val body = resp.body.string()
                     if (!resp.isSuccessful) {
                         false
                     } else {

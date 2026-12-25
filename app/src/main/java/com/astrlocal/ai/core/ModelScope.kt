@@ -47,7 +47,7 @@ object ModelScope {
 
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("ModelScope ${resp.code} for $repo")
-            val body = resp.body?.string() ?: error("empty body")
+            val body = resp.body.string()
             val root = JSONObject(body)
             if (!root.optBoolean("Success", true)) {
                 error(root.optString("Message", "ModelScope error"))

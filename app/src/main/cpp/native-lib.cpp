@@ -72,7 +72,7 @@ size_t utf8_complete_prefix(const std::string & s) {
     size_t i = n;
     while (i > 0 && (static_cast<unsigned char>(s[i - 1]) & 0xC0) == 0x80) --i;
     if (i == 0) return n;                       // only continuation bytes: leave it alone
-    const unsigned char lead = static_cast<unsigned char>(s[i - 1]);
+    const auto lead = static_cast<unsigned char>(s[i - 1]);
     size_t need = 1;
     if ((lead & 0xE0) == 0xC0)      need = 2;
     else if ((lead & 0xF0) == 0xE0) need = 3;
@@ -87,7 +87,7 @@ jstring utf8_to_jstring(JNIEnv * env, const char * data, size_t len) {
     out.reserve(len);
     size_t i = 0;
     while (i < len) {
-        const unsigned char c = static_cast<unsigned char>(data[i]);
+        const auto c = static_cast<unsigned char>(data[i]);
         uint32_t cp = 0;
         size_t extra = 0;
         if (c < 0x80) { cp = c; }

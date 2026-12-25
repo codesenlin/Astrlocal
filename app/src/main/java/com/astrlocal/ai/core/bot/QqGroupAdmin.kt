@@ -53,7 +53,7 @@ object QqGroupAdmin {
             else -> builder.post((body ?: JSONObject()).toString().toRequestBody(JSON))
         }
         http.newCall(builder.build()).execute().use { resp ->
-            resp.code to (resp.body?.string().orEmpty())
+            resp.code to (resp.body.string())
         }
     }
 
@@ -174,7 +174,7 @@ object QqGroupAdmin {
         path: String,
         body: JSONObject? = null
     ): AdminResult = try {
-        val (code, raw) = request(http, base, token, appId, method, path, body)
+        val [code, raw] = request(http, base, token, appId, method, path, body)
         if (ok(code)) AdminResult(true, "成功", raw) else AdminResult(false, explain(code, raw), raw)
     } catch (t: Throwable) {
         AdminResult(false, "请求失败：${t::class.java.simpleName}: ${t.message}", "")

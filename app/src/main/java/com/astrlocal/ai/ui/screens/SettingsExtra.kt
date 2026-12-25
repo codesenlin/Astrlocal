@@ -70,6 +70,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 
 /* ------------------------------------------------------------------ 外观 */
 
@@ -270,7 +271,7 @@ fun AgentCard(container: AppContainer) {
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1200)
+            delay(1200.milliseconds)
             tick++
         }
     }
@@ -304,11 +305,13 @@ fun AgentCard(container: AppContainer) {
             text = if (ready) "打开系统设置" else "去开启",
             modifier = Modifier.fillMaxWidth()
         ) {
-            runCatching {
+            try {
                 context.startActivity(
                     Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
+            } catch (_: Throwable) {
+                // 某些 ROM 没有这个设置页，打不开就算了
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -379,7 +382,7 @@ fun KeepAliveCard(container: AppContainer) {
     LaunchedEffect(Unit) {
         while (true) {
             ignoring = KeepAlive.isIgnoringBattery(context)
-            delay(1500)
+            delay(1500.milliseconds)
         }
     }
 

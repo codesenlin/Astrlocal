@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
@@ -55,7 +54,7 @@ sealed interface DlState {
  * Owns everything on disk: resolving a catalogue entry to a concrete gguf, resumable
  * downloads, and the list of models that are already installed.
  */
-class ModelManager(private val context: Context) {
+class ModelManager(context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = ModelScope.http.newBuilder()
@@ -88,7 +87,7 @@ class ModelManager(private val context: Context) {
                     val files = ModelScope.listFiles(entry.repo)
                     ModelScope.pickQuant(files, entry.quants, device.budgetMb + 2048)
                 }.onSuccess { file ->
-                    if (file != null) _resolved.value = _resolved.value + (entry.id to file)
+                    if (file != null) _resolved.value += (entry.id to file)
                 }
             }
         }
@@ -102,7 +101,7 @@ class ModelManager(private val context: Context) {
                 ModelScope.pickQuant(ModelScope.listFiles(entry.repo), entry.quants, device.budgetMb + 2048)
             }.getOrNull()
             _download.value = DlState.Idle
-            if (file != null) _resolved.value = _resolved.value + (entry.id to file)
+            if (file != null) _resolved.value += (entry.id to file)
             file
         }
 
@@ -142,10 +141,7 @@ class ModelManager(private val context: Context) {
                     _download.value = DlState.Failed(entry.id, "HTTP ${resp.code}")
                     return@use
                 }
-                val body = resp.body ?: run {
-                    _download.value = DlState.Failed(entry.id, "空响应")
-                    return@use
-                }
+                val body = resp.body
 
                 val total = if (resp.code == 206) {
                     existing + (body.contentLength().coerceAtLeast(0))

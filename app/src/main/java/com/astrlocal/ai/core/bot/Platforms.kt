@@ -21,6 +21,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 
 enum class Phase { OFF, STARTING, ONLINE, ERROR }
 
@@ -63,7 +64,7 @@ interface BotPlatform {
         runCatching {
             http.newCall(Request.Builder().url(ref).get().build()).execute().use { r ->
                 if (!r.isSuccessful) return@use null
-                val body = r.body ?: return@use null
+                val body = r.body
                 if (body.contentLength() > MAX_MEDIA) return@use null
                 body.bytes()
             }
@@ -111,13 +112,13 @@ class TelegramPlatform(
         runCatching {
             val fileId = ref.removePrefix("tg:")
             val info = http.newCall(Request.Builder().url("$base/getFile?file_id=$fileId").build())
-                .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+                .execute().use { r -> if (r.isSuccessful) r.body.string() else null }
             val path = info?.let { JSONObject(it).optJSONObject("result")?.optString("file_path") }.orEmpty()
             if (path.isBlank()) return@runCatching null
             http.newCall(Request.Builder().url("https://api.telegram.org/file/bot$token/$path").build())
                 .execute().use { r ->
                     if (!r.isSuccessful) return@use null
-                    val b = r.body ?: return@use null
+                    val b = r.body
                     if (b.contentLength() > MAX_MEDIA) return@use null
                     b.bytes()
                 }
@@ -139,7 +140,7 @@ class TelegramPlatform(
                 try {
                     val url = "$base/getUpdates?timeout=25&offset=$offset&allowed_updates=%5B%22message%22,%22callback_query%22%5D"
                     http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                        val body = resp.body?.string().orEmpty()
+                        val body = resp.body.string()
                         if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} $body")
                         val root = JSONObject(body)
                         if (!root.optBoolean("ok")) throw IllegalStateException(root.optString("description"))
@@ -209,7 +210,7 @@ class TelegramPlatform(
                                 atts.add(BotAttachment(url = "tg:$it", mime = "image/webp", kind = "sticker"))
                             }
                             val docMime = doc?.optString("mime_type").orEmpty()
-                            if (docMime.startsWith("image/")) {
+                            if (doc != null && docMime.startsWith("image/")) {
                                 doc.optString("file_id").takeIf { it.isNotBlank() }?.let {
                                     atts.add(BotAttachment(url = "tg:$it", mime = docMime, kind = "image", name = doc.optString("file_name")))
                                 }
@@ -236,7 +237,7 @@ class TelegramPlatform(
                         Phase.ERROR,
                         t.message?.take(120) ?: "连接失败"
                     )
-                    delay(minOf(30_000L, 2_000L * failures))
+                    delay(minOf(30_000L, 2_000L * failures).milliseconds)
                     if (failures > 6) {
                         _state.value = PlatformState(Phase.ERROR, "多次失败，已暂停")
                         break
@@ -383,7 +384,7 @@ class DiscordPlatform(
                             heartbeat?.cancel()
                             heartbeat = scope.launch(Dispatchers.IO) {
                                 while (running) {
-                                    delay(interval)
+                                    delay(interval.milliseconds)
                                     webSocket.send(JSONObject().put("op", 1).put("d", System.currentTimeMillis()).toString())
                                 }
                             }
@@ -439,12 +440,12 @@ class DiscordPlatform(
                         7 -> {
                             _state.value = PlatformState(Phase.STARTING, "重连")
                             webSocket.close(4000, "reconnect")
-                            if (running) scope.launch { delay(3000); connect(scope) }
+                            if (running) scope.launch { delay(3000.milliseconds); connect(scope) }
                         }
 
                         9 -> {
                             _state.value = PlatformState(Phase.ERROR, "会话失效，稍后重连")
-                            if (running) scope.launch { delay(6000); connect(scope) }
+                            if (running) scope.launch { delay(6000.milliseconds); connect(scope) }
                         }
                     }
                 }.onFailure { _state.value = PlatformState(Phase.ERROR, it.message?.take(100) ?: "解析失败") }
@@ -453,7 +454,7 @@ class DiscordPlatform(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (!running) return
                 _state.value = PlatformState(Phase.ERROR, t.message?.take(100) ?: "连接断开")
-                scope.launch { delay(5000); if (running) connect(scope) }
+                scope.launch { delay(5000.milliseconds); if (running) connect(scope) }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -521,7 +522,7 @@ class OneBotPlatform(
 
     override suspend fun send(conversationId: String, text: String): Boolean {
         if (apiBase.isBlank()) return false
-        val (type, id) = conversationId.split(':', limit = 2).let {
+        val [type, id] = conversationId.split(':', limit = 2).let {
             (it.getOrNull(0) ?: "private") to (it.getOrNull(1) ?: conversationId)
         }
         val params = JSONObject().put("message", text.take(3000))

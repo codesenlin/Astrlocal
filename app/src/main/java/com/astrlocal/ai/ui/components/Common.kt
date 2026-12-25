@@ -1,5 +1,6 @@
 package com.astrlocal.ai.ui.components
 
+import android.annotation.SuppressLint
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -188,6 +189,9 @@ fun GlassCard(
     Column(clickable.padding(padding), content = content)
 }
 
+// modifier 放最后而不是第一个可选参数：调用点普遍按 (title, subtitle) 位置传参，
+// 调序会波及几十处调用；Compose 的 ModifierParameter 规则在此按设计豁免。
+@SuppressLint("ModifierParameter")
 @Composable
 fun SectionHeader(
     title: String,
@@ -217,6 +221,7 @@ fun SectionHeader(
     }
 }
 
+@SuppressLint("ModifierParameter")
 @Composable
 fun Pill(
     text: String,

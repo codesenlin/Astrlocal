@@ -30,7 +30,7 @@ object PairClient {
                 .post(body.toRequestBody(JSON))
                 .build()
             http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.body.string()
                 if (!resp.isSuccessful) {
                     val reason = runCatching { JSONObject(text).optJSONObject("error")?.optString("message") }
                         .getOrNull().orEmpty()

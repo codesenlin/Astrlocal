@@ -16,6 +16,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * 网络授时。
@@ -95,7 +96,7 @@ object Clock {
         if (!force && cur.synced && System.currentTimeMillis() - cur.checkedAt < 10 * 60_000L) return@withContext cur
 
         for (host in hosts) {
-            val offset = withTimeoutOrNull(2500L) { ntpOffset(host) }
+            val offset = withTimeoutOrNull(2500L.milliseconds) { ntpOffset(host) }
             if (offset != null) {
                 val st = ClockState(
                     synced = true,
@@ -109,7 +110,7 @@ object Clock {
             }
         }
 
-        val httpTime = withTimeoutOrNull(6000L) { httpOffset() }
+        val httpTime = withTimeoutOrNull(6000L.milliseconds) { httpOffset() }
         if (httpTime != null) {
             val st = ClockState(
                 synced = true,

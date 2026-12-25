@@ -112,7 +112,7 @@ class AgentRunner(private val container: AppContainer) {
                 }
 
                 _status.value = describe(tool, args)
-                val (result, ok) = execute(tool, args, ask)
+                val [result, ok] = execute(tool, args, ask)
                 record(round, tool, argLabel(tool, args), result, ok)
             }
             if (answer.isBlank()) {
@@ -147,7 +147,7 @@ class AgentRunner(private val container: AppContainer) {
                 temperature = 0.2f,
                 systemPrompt = system
             )
-            val (text, _) = container.engine.generate(
+            val [text, _] = container.engine.generate(
                 listOf(ChatMessage(role = "user", content = user)), s
             ) { }
             text
@@ -384,7 +384,7 @@ class AgentRunner(private val container: AppContainer) {
     }
 
     private fun record(index: Int, tool: String, arg: String, result: String, ok: Boolean) {
-        _steps.value = _steps.value + AgentStep(index, tool, arg, result, ok)
+        _steps.value += AgentStep(index, tool, arg, result, ok)
     }
 
     companion object {

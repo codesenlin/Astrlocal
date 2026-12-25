@@ -29,8 +29,7 @@ object Vision {
     /** 名字命中多模态特征即认为支持看图 */
     fun supports(vararg names: String?): Boolean {
         val text = names.filterNotNull().joinToString(" ").lowercase()
-        if (text.isBlank()) return false
-        return hints.any { text.contains(it) }
+        return text.isNotBlank() && hints.any { text.contains(it) }
     }
 
     /** 界面上给用户一句解释：为什么这张图走了（或没走）视觉通道 */

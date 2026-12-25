@@ -53,7 +53,7 @@ class KnowledgeStore(context: Context) {
         val docChunks = split(clean, title)
         File(dir, "$id.txt").writeText(clean)
         val doc = KbDoc(id, title, clean.length, docChunks.size, System.currentTimeMillis())
-        _docs.value = _docs.value + doc
+        _docs.value += doc
         reindex()
         return doc
     }
@@ -133,10 +133,10 @@ class KnowledgeStore(context: Context) {
 
     private fun reindex() {
         val all = ArrayList<Chunk>()
-        for (doc in _docs.value) {
-            val f = File(dir, "${doc.id}.txt")
+        for ((id, title) in _docs.value) {
+            val f = File(dir, "$id.txt")
             if (!f.exists()) continue
-            all.addAll(split(f.readText(), doc.title))
+            all.addAll(split(f.readText(), title))
         }
         chunks = all
         avgLen = if (all.isEmpty()) 1.0 else all.sumOf { it.len }.toDouble() / all.size
@@ -144,7 +144,7 @@ class KnowledgeStore(context: Context) {
         val df = HashMap<String, Int>()
         all.forEach { c -> c.tf.keys.forEach { df[it] = (df[it] ?: 0) + 1 } }
         val n = all.size.toDouble().coerceAtLeast(1.0)
-        df.forEach { (term, count) ->
+        df.forEach { [term, count] ->
             idf[term] = ln(1.0 + (n - count + 0.5) / (count + 0.5))
         }
         saveMeta()

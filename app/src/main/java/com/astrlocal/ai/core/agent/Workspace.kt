@@ -11,6 +11,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import androidx.core.net.toUri
+import androidx.core.content.edit
 
 /** 偏好文件名 */
 private const val PREFS = "astr_workspace"
@@ -87,7 +89,7 @@ class Workspace(private val context: Context) {
         get() {
             val u = folderUri
             if (u.isEmpty()) return "应用目录"
-            val n = runCatching { DocumentFile.fromTreeUri(context, Uri.parse(u))?.name }.getOrNull()
+            val n = runCatching { DocumentFile.fromTreeUri(context, u.toUri())?.name }.getOrNull()
             return if (n.isNullOrBlank()) "已选文件夹" else n
         }
 
@@ -97,7 +99,7 @@ class Workspace(private val context: Context) {
 
     /** 保存 SAF 根并申请持久授权；授权失败也要记住 uri */
     fun setFolder(uri: Uri) {
-        prefs.edit().putString(KEY_TREE, uri.toString()).apply()
+        prefs.edit { putString(KEY_TREE, uri.toString())}
         runCatching {
             context.contentResolver.takePersistableUriPermission(
                 uri,
@@ -109,10 +111,10 @@ class Workspace(private val context: Context) {
     /** 清空选择，回到应用目录 */
     fun clearFolder() {
         val old = folderUri
-        prefs.edit().remove(KEY_TREE).apply()
+        prefs.edit {remove(KEY_TREE)}
         if (old.isNotEmpty()) runCatching {
             context.contentResolver.releasePersistableUriPermission(
-                Uri.parse(old),
+                old.toUri(),
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
         }
@@ -136,13 +138,11 @@ class Workspace(private val context: Context) {
                     .toList()
             } else {
                 val files = rootDir.listFiles()
-                if (files == null) emptyList<WsEntry>() else files.asSequence()
-                    .map { f -> entryOf(f) }
-                    .sortedBy { it.name.lowercase() }
-                    .take(MAX_LIST)
-                    .toList()
+                files?.asSequence()?.map { f -> entryOf(f) }?.sortedBy { it.name.lowercase() }?.take(MAX_LIST)
+                    ?.toList()
+                    ?: emptyList()
             }
-        }.getOrNull() ?: emptyList<WsEntry>()
+        }.getOrNull() ?: emptyList()
     }
 
     /** 读文本；不存在或失败返回 null，超过 512 KB 截断 */
@@ -183,7 +183,7 @@ class Workspace(private val context: Context) {
     private fun tree(): DocumentFile? {
         val u = folderUri
         if (u.isEmpty()) return null
-        val df = runCatching { DocumentFile.fromTreeUri(context, Uri.parse(u)) }.getOrNull() ?: return null
+        val df = runCatching { DocumentFile.fromTreeUri(context, u.toUri()) }.getOrNull() ?: return null
         return if (runCatching { df.exists() && df.canRead() }.getOrDefault(false)) df else null
     }
 
