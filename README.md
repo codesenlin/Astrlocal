@@ -6,11 +6,20 @@
 AI 机器人主机，并对局域网/公网暴露 OpenAI 兼容接口。
 
 - 包名：`com.astrlocal.ai`
-- 版本：1.10.2（versionCode 23）
+- 版本：2.0.0（versionCode 24）
 - 最低系统：Android 8.0（API 26），**仅 arm64-v8a**
 - 推理：llama.cpp b12921 静态库 + JNI 进程内运行（CPU，纯离线）
 - 脚本：内置 CPython 3.12（Chaquopy，libpython3.12.so 在 APK 内）
 - 沙箱：内置 PRoot 5.1 + Alpine 3.20 minirootfs（4 MB，随包）
+
+## 2.0.0 更新（GBox 外部 AI 应用）
+
+| 项目 | 说明 |
+| --- | --- |
+| GBox 容器 | 机器人页「GBox」（开发者模式里打开「GBox（实验）」开关后才会出现在侧边栏）可下载并安装 GBox 容器（gboxlab.com，约 122 MB，自带 Google Play 商店）；也可以选择不装，直接用手机上已安装的应用 |
+| GBox 商店自动下载 | 装了 GBox 后，在各应用卡片点「GBox 商店下载」，AI 通过无障碍打开 GBox 里的 Google Play 商店并自动点安装（登录 Google 账号之类仍要手动） |
+| 外部 AI 应用 | Gemini、ChatGPT、Claude、Grok、Copilot、Perplexity、DeepSeek 七个应用；打开开关即加入模型列表，在聊天页 / 模型页选中它，QQ 等平台收回的消息会转发进应用并读回回答。此功能并非反代，被封号我们概不负责！ |
+| 版本号 | 升级到 2.0.0（versionCode 24）；2.0.0 起新版本只发 GitHub Releases，不再上传香港服务器 |
 
 ## 1.10.2 更新
 

@@ -5,30 +5,56 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.astrlocal.ai.core.agent.Automation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
 
 /** GBox 支持的外部 AI 应用。 */
 data class GboxApp(val id: String, val pkg: String, val title: String)
 
 /**
- * GBox：用已有的无障碍自动化（Automation）把一段文本送进设备上的 Gemini / ChatGPT，
+ * GBox：用已有的无障碍自动化（Automation）把一段文本送进设备上的 Gemini / ChatGPT / Claude / Grok 等，
  * 再把界面上的回答读回来。不是反向代理，只是自动点外部 App。
+ *
+ * 另外负责 GBox 容器（gboxlab.com，自带 Google Play 商店）的下载、安装与其中的商店自动化：
+ * 很多 AI 应用（Gemini / Claude / Grok…）可以装在 GBox 里，这时系统包管理器查不到它们，
+ * 这里统一用「打开 GBox 商店详情页 → 点打开 / 点安装」来启动和安装。
  */
 object GboxBridge {
 
+    /** GBox 容器的包名、官网与官方安装包（官网 Stable v1.8.5.02，2026-12-22）。 */
+    const val GBOX_PKG = "com.gbox.android"
+    const val GBOX_SITE = "https://gboxlab.com/"
+    const val GBOX_URL = "https://agile-files.gboxlab.com/GBox-1.8.5.02-1080502-7979323-website.apk"
+
     val APPS: List<GboxApp> = listOf(
         GboxApp("gemini", "com.google.android.apps.bard", "Gemini"),
-        GboxApp("chatgpt", "com.openai.chatgpt", "ChatGPT")
+        GboxApp("chatgpt", "com.openai.chatgpt", "ChatGPT"),
+        GboxApp("claude", "com.anthropic.claude", "Claude"),
+        GboxApp("grok", "ai.x.grok", "Grok"),
+        GboxApp("copilot", "com.microsoft.copilot", "Copilot"),
+        GboxApp("perplexity", "ai.perplexity.app.android", "Perplexity"),
+        GboxApp("deepseek", "com.deepseek.chat", "DeepSeek")
     )
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
 
     private val lineRegex = Regex("^\\[(\\d+)]\\s+(\\S+)\\s+\"(.*)\"\\s*(.*)$")
 
     private val noiseWords = setOf(
         "发送", "send", "send message", "发送消息", "提交", "stop", "停止",
-        "新聊天", "new chat", "新对话", "gemini", "chatgpt",
+        "新聊天", "new chat", "新对话", "gemini", "chatgpt", "claude", "grok",
+        "copilot", "perplexity", "deepseek",
         "登录", "sign in", "log in", "upgrade", "升级", "设置", "settings",
         "更多", "more", "复制", "copy", "重新生成", "regenerate", "分享", "share",
         "思考中", "thinking", "thinking...", "searching", "正在搜索",
@@ -88,6 +114,199 @@ object GboxBridge {
         return runCatching { context.startActivity(web) }.isSuccess
     }
 
+    // ------------------------------------------------------------ GBox 容器（下载 / 安装 / 商店）
+
+    /** GBox（gboxlab.com）是否已安装。 */
+    fun gboxInstalled(context: Context): Boolean = installed(context, GBOX_PKG)
+
+    /** 能否用：系统里直接装了，或者装了 GBox（应用可能在 GBox 容器里，系统包管理器查不到）。 */
+    fun usable(context: Context, app: GboxApp): Boolean =
+        installed(context, app.pkg) || gboxInstalled(context)
+
+    /** 打开 gboxlab.com。 */
+    fun openSite(context: Context): Boolean = runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(GBOX_SITE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+    }.getOrDefault(false)
+
+    /**
+     * 在 GBox 自带的 Play 商店里打开某个应用的详情页：
+     * GBox 注册了 market:// 与 virtualmarket:// 的 details，指定包名就会交给 GBox 处理。
+     */
+    fun openInGboxStore(context: Context, pkg: String): Boolean {
+        if (!gboxInstalled(context)) return false
+        for (url in listOf("market://details?id=$pkg", "virtualmarket://details?id=$pkg")) {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .setPackage(GBOX_PKG)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(intent) }.isSuccess) return true
+        }
+        return launch(context, GBOX_PKG)
+    }
+
+    /** 下载 GBox 官方安装包到 cacheDir/gbox/GBox.apk。失败返回 null。 */
+    suspend fun downloadGbox(
+        context: Context,
+        onProgress: (Int, Long, Long) -> Unit
+    ): File? = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "gbox").apply { mkdirs() }
+        val out = File(dir, "GBox.apk")
+        if (out.exists() && out.length() > 50L * 1024 * 1024) return@withContext out
+        val part = File(dir, "GBox.apk.part")
+        runCatching {
+            val req = Request.Builder().url(GBOX_URL)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AstrLocal")
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val body = resp.body ?: return@withContext null
+                val total = body.contentLength()
+                var done = 0L
+                var last = 0L
+                body.byteStream().use { input ->
+                    part.outputStream().use { output ->
+                        val buf = ByteArray(256 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            output.write(buf, 0, n)
+                            done += n
+                            val now = System.currentTimeMillis()
+                            if (now - last >= 400 || done == total) {
+                                last = now
+                                onProgress(
+                                    if (total > 0) ((done * 100) / total).toInt() else -1,
+                                    done,
+                                    total
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (part.renameTo(out)) out else null
+        }.getOrNull()
+    }
+
+    /** 用系统安装器安装 APK；返回给用户看的提示。 */
+    fun installApk(context: Context, file: File): String {
+        if (!file.exists() || file.length() == 0L) return "安装包还没下载好"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            runCatching {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return "先允许「安装未知应用」：已打开设置，打开开关后回来再点一次安装"
+        }
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        }.getOrNull() ?: return "安装包位置不对，重新下载一次"
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        return if (runCatching { context.startActivity(intent) }.isSuccess) {
+            "已打开系统安装器，按提示安装 GBox"
+        } else {
+            "打不开系统安装器"
+        }
+    }
+
+    /**
+     * 在 GBox 的 Play 商店里给指定应用点「安装」，全程用无障碍。
+     * onStep 给界面回报当前进度；返回值是给用户看的结果。
+     */
+    suspend fun installViaGboxStore(
+        context: Context,
+        app: GboxApp,
+        onStep: (String) -> Unit = {}
+    ): String {
+        if (!Automation.ready) return "需要先开启无障碍（手机操控）"
+        if (!gboxInstalled(context)) return "还没安装 GBox：先点上面的「下载 GBox」"
+        onStep("在 GBox 里打开商店…")
+        if (!openInGboxStore(context, app.pkg)) {
+            return "打不开 GBox 的商店：先手动打开 GBox 并登录 Google 账号，再试一次"
+        }
+        var dump = ""
+        val loadDeadline = System.currentTimeMillis() + 15_000L
+        while (System.currentTimeMillis() < loadDeadline) {
+            delay(1500L)
+            dump = Automation.dump(140)
+            if (parse(dump).any {
+                    it.label.contains(app.title) || it.label == "安装" ||
+                        it.label.equals("Install", true) || it.label == "打开" ||
+                        it.label.equals("Open", true)
+                }
+            ) break
+        }
+        if (dump.isBlank()) return "商店页面没加载出来，稍后再试"
+        val firstItems = parse(dump)
+        val hasInstall = firstItems.any {
+            it.label == "安装" || it.label.equals("Install", true) || it.label.startsWith("安装")
+        }
+        val hasOpen = firstItems.any { it.label == "打开" || it.label.equals("Open", true) }
+        if (hasOpen) return "已经在 GBox 商店里装好了 ${app.title}，在 GBox 里打开它即可"
+        if (!hasInstall && (dump.contains("登录") || dump.contains("Sign in"))) {
+            return "需要先在 GBox 的商店里登录 Google 账号，登录后再点一次「GBox 商店下载」"
+        }
+        val installWords = listOf("安装", "Install", "获取", "Get", "下载", "Download", "更新", "Update")
+        val deadline = System.currentTimeMillis() + 240_000L
+        var tapped = false
+        while (System.currentTimeMillis() < deadline) {
+            val items = parse(Automation.dump(140))
+            val open = items.firstOrNull {
+                !it.editable && (it.label == "打开" || it.label.equals("Open", true))
+            }
+            if (open != null) return "已在 GBox 商店里装好 ${app.title}，在 GBox 里打开它即可"
+            val btn = items.firstOrNull { it ->
+                !it.editable && installWords.any { w -> it.label == w || it.label.startsWith(w) }
+            }
+            if (btn != null) {
+                if (!tapped) {
+                    if (Automation.tap(btn.index)) {
+                        tapped = true
+                        onStep("已点「${btn.label}」，等它下完…")
+                    }
+                }
+            } else if (tapped) {
+                onStep("正在下载 / 安装，等 GBox 里出现「打开」…")
+            }
+            delay(2500L)
+        }
+        return if (tapped) {
+            "已在 GBox 商店点了「安装」，但还没看到「打开」：请到 GBox 里确认下载进度"
+        } else {
+            "没找到「安装」按钮：可能要先登录 Google 账号，或这个应用在 GBox 商店里不可用"
+        }
+    }
+
+    /** 系统里有就直接打开；否则通过 GBox 商店详情页的「打开」进入 GBox 容器里的应用。 */
+    private suspend fun launchApp(context: Context, app: GboxApp): Boolean {
+        if (installed(context, app.pkg) && launch(context, app.pkg)) return true
+        if (!gboxInstalled(context)) return false
+        if (!openInGboxStore(context, app.pkg)) return false
+        val deadline = System.currentTimeMillis() + 15_000L
+        while (System.currentTimeMillis() < deadline) {
+            delay(1200L)
+            val items = parse(Automation.dump(140))
+            val open = items.firstOrNull {
+                !it.editable && (it.label == "打开" || it.label.equals("Open", true))
+            }
+            if (open != null && Automation.tap(open.index)) {
+                delay(1200L)
+                return true
+            }
+        }
+        return false
+    }
+
     /**
      * 把 prompt 送进指定应用并读回回答。
      * 失败/超时返回 null；超时时会尽力返回已经读到的文本。
@@ -122,17 +341,18 @@ object GboxBridge {
         text: String,
         timeoutMs: Long
     ): String? {
-        if (!installed(context, app.pkg)) return null
-        launch(context, app.pkg)
+        if (!usable(context, app)) return null
+        if (!launchApp(context, app)) return null
 
-        // 1. 等界面：每 1s dump 一次，最多 10s。看到应用包名 / 可输入框 / 应用名就算就绪。
+        // 1. 等界面：每 1s dump 一次，最多 20s。看到应用包名 / 可输入框就算就绪。
+        //    不能靠「出现应用名」判断：GBox 商店详情页里也有应用名，会提前误判。
         var firstDump = ""
         var up = false
-        val uiDeadline = System.currentTimeMillis() + 10_000L
+        val uiDeadline = System.currentTimeMillis() + 20_000L
         while (System.currentTimeMillis() < uiDeadline) {
             val d = Automation.dump(120)
             val pkg = packageOf(d)
-            if (pkg == app.pkg || parse(d).any { it.editable } || d.contains(app.title)) {
+            if (pkg == app.pkg || parse(d).any { it.editable }) {
                 firstDump = d
                 up = true
                 break
@@ -142,7 +362,7 @@ object GboxBridge {
         if (!up) return null
 
         // 2. 输入
-        if (!typePrompt(firstDump, text)) return null
+        if (!typePrompt(firstDump, text, app)) return null
         Automation.waitFor(800L)
 
         // 3. 发送前快照（之后只把“新出现”的文本当回答候选）
@@ -179,12 +399,13 @@ object GboxBridge {
         return best.ifBlank { null }
     }
 
-    private suspend fun typePrompt(dump: String, text: String): Boolean {
+    private suspend fun typePrompt(dump: String, text: String, app: GboxApp): Boolean {
         // 先直接 input：Automation.input 会选已聚焦或第一个可输入框
         if (parse(dump).any { it.editable } && Automation.input(text)) return true
         // 再点常见占位文字，把输入框激活后重试
         for (hint in listOf(
             "Ask anything", "Ask Gemini", "Message", "Message ChatGPT",
+            "Ask ${app.title}", "Message ${app.title}",
             "输入", "发消息", "问点什么", "有什么可以帮你"
         )) {
             if (Automation.tapText(hint)) {

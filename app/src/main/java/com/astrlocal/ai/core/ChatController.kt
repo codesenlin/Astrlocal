@@ -77,8 +77,8 @@ class ChatController(private val container: AppContainer) {
         val gboxId = container.activeGbox
         if (gboxId != null) {
             val app = GboxBridge.byId(gboxId)
-            if (app == null || !GboxBridge.installed(container.appContext, app.pkg) || !Automation.ready) {
-                _error.value = "GBox 需要先在「GBox」页安装并打开对应 AI 应用，且开启无障碍（手机操控）"
+            if (app == null || !GboxBridge.usable(container.appContext, app) || !Automation.ready) {
+                _error.value = "GBox 需要先安装对应 AI 应用（装进 GBox 也可以），且开启无障碍（手机操控）"
                 return
             }
             _sending.value = true

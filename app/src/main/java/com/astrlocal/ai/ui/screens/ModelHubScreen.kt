@@ -483,12 +483,12 @@ fun ModelHubScreen(container: AppContainer, onGoChat: () -> Unit) {
         }
 
         item {
-            SectionHeader("GBox 外部 AI 应用（实验）", "用无障碍把消息转给 Gemini / ChatGPT 等外部 AI 应用")
+            SectionHeader("GBox 外部 AI 应用（实验）", "用无障碍把消息转给 Gemini / ChatGPT / Claude / Grok 等外部 AI 应用")
             Spacer(Modifier.height(10.dp))
         }
 
         items(GboxBridge.APPS, key = { "gbox_${it.id}" }) { app ->
-            val isInstalled = GboxBridge.installed(container.appContext, app.pkg)
+            val isInstalled = GboxBridge.usable(container.appContext, app)
             val enabled = app.id in container.gbox.enabled.value
             val active = settings.activeModelId == "gbox:${app.id}"
             GlassCard(

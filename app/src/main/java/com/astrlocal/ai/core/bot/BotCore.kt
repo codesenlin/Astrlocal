@@ -463,8 +463,8 @@ class BotCore(
         val raw: String
         if (gboxApp != null) {
             // GBox：不调 LLM / 云端，改为用无障碍操作外部应用并读回回答
-            if (!GboxBridge.installed(context, gboxApp.pkg)) {
-                return "GBox 需要先在「GBox」页安装 ${gboxApp.title}，且开启无障碍（手机操控）。"
+            if (!GboxBridge.usable(context, gboxApp)) {
+                return "GBox 需要先在「GBox」页安装 ${gboxApp.title}（装在 GBox 里也行），且开启无障碍（手机操控）。"
             }
             if (!Automation.ready) {
                 return "GBox 需要先开启无障碍（手机操控），到「GBox」页可以查看状态。"
@@ -650,8 +650,8 @@ class BotCore(
         val cfg = store.platform(msg.platformId)
         val list = remotes?.endpoints?.value.orEmpty()
         val currentRef = cfg?.modelRef.orEmpty()
-        // GBox 外部应用：只列设备上已安装的
-        val gboxApps = GboxBridge.APPS.filter { GboxBridge.installed(context, it.pkg) }
+        // GBox 外部应用：只列可用的（系统已装，或装了 GBox 容器）
+        val gboxApps = GboxBridge.APPS.filter { GboxBridge.usable(context, it) }
 
         fun providerOf(ep: RemoteEndpoint): String = ep.name.ifBlank { ep.hostLabel }
         fun modelOf(ep: RemoteEndpoint): String = ep.model.ifBlank { "local" }

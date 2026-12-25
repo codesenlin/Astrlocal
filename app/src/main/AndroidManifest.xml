@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 沙箱：把命令递进 Termux（用户在 Termux 里开了 allow-external-apps 才会生效） -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+    <!-- GBox 容器：下载官方 APK 后拉起系统安装器 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 操控手机：读取可启动的应用列表（不申请 QUERY_ALL_PACKAGES） -->
     <queries>
